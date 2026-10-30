@@ -236,8 +236,8 @@ install:
 ./tests/run.sh
 ```
 
-It needs only `bash` and Python 3.8+, so it works in any CI. Windows changes
-should pass `vslim.cmd --self-test` on a real Windows machine. See
+It is also run by GitHub Actions on every push. Windows changes should pass
+`vslim.cmd --self-test` on a real Windows machine. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
