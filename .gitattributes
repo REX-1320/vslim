@@ -1,0 +1,2 @@
+# Keep the Windows batch entry point CRLF on every checkout.
+*.cmd text eol=crlf

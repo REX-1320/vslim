@@ -1,0 +1,46 @@
+/* vslim — visual decoration removal.
+ *
+ * Only CSS mod in the bundle. Every other slimming change is a native Vivaldi
+ * preference, because the project precedence is:
+ *   native setting -> Custom UI CSS -> JS mod -> application patch.
+ * Never CSS-hide something a native setting can handle.
+ *
+ * Target: Vivaldi 8.2.4133.47 stable (selectors verified against this build).
+ * Loaded through Settings -> Appearance -> Custom UI modifications
+ * (`vivaldi.appearance.css_ui_mods_directory`, type file_path).
+ *
+ * Selector grounding — both sources agree, no invented class names:
+ *
+ *  1. Live DOM, browser-UI document (window.html) via vivaldi://inspect,
+ *     on 2026-10-07. Ancestor chain of the active tab, outermost first:
+ *       BODY > DIV#app > DIV#browser.linux.maximized...
+ *         > DIV#header > DIV.tabbar-wrapper > DIV#tabs-tabbar-container.top
+ *         > DIV#tabs-container.top > DIV.resize > DIV.tab-strip > SPAN
+ *         > DIV.tab-position > DIV#tab-<id>.tab-wrapper.active
+ *         > DIV.tab.active.periodic-reload > DIV.tab-header
+ *     Computed style on that element:
+ *       box-shadow: rgba(0, 0, 0, 0.2) 0px 1px 2px 0px
+ *
+ *  2. Static stylesheet /opt/vivaldi/resources/vivaldi/style/common.css:
+ *       line 10932  #browser .tab.active { color/background... }
+ *       line 11320  .tab-strip { ... }
+ *       line 11315  .density-on:not(.tabs-at-edge) .tab.active:not(
+ *                      .tab-in-accordion, .tab-accordion),
+ *                    .unified-ui:not(.tabs-at-edge) .tab.active:not(
+ *                      .tab-in-accordion, .tab-accordion)
+ *                  { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }   <-- source
+ *
+ * Specificity: the rule above is (0,5,0) — five class-level components from
+ * `.density-on`, `:not(.tabs-at-edge)`, `.tab`, `.active` and
+ * `:not(.tab-in-accordion, .tab-accordion)`. The selector below is (1,3,0)
+ * because the `#browser` id component outranks any number of classes, so this
+ * override wins on specificity alone. That is why no `!important` is used.
+ *
+ * `box-shadow` is purely paint-time: removing it cannot move, resize or
+ * reflow anything, so this mod is layout-safe by construction.
+ */
+
+/* Drop the active tab's elevation shadow — decoration with no function. */
+#browser .tab-strip .tab.active {
+  box-shadow: none;
+}
