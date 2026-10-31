@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.4] — 2026-10-31
+
+### Fixed
+
+- Windows: `apply` wrote `vivaldi.policy.vpn_enabled: true` instead of `false`.
+  The policy helper took a “disabled” flag but stored it as the literal enabled
+  value, so the Proton VPN stayed visible after a healthy apply. The helper now
+  takes the literal enabled value: `apply` writes `false`, and `--keep-vpn`
+  restores `true`.
+- The Windows self-test now asserts that `apply` writes the policy off and
+  reports `disabled=True`.
+
 ## [1.0.3] — 2026-10-31
 
 ### Fixed

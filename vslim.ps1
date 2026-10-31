@@ -40,7 +40,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $script:Tool = "vslim"
-$script:ToolVersion = "1.0.3"
+$script:ToolVersion = "1.0.4"
 $script:Schema = 1
 $script:Marker = "VSLIM-MARKER"
 $script:MarkerLine = "<!-- VSLIM-MARKER -->"
@@ -253,10 +253,12 @@ function Test-VpnDisabledByPrefs($Prefs) {
     return (Test-VpnDisabled (Get-ObjectOrEmpty $settings $script:VpnId))
 }
 
-function Set-VpnPolicy($Prefs, [bool]$Disabled) {
+function Set-VpnPolicy($Prefs, [bool]$Enabled) {
+    # $Enabled is the literal value of vivaldi.policy.vpn_enabled: false turns
+    # the feature off, true turns it back on.
     $v = Ensure-Object $Prefs "vivaldi"
     $policy = Ensure-Object $v "policy"
-    Set-Value $policy $script:VpnPolicyKey $Disabled
+    Set-Value $policy $script:VpnPolicyKey $Enabled
 }
 
 function Clear-VpnDisabled($Entry) {
@@ -1072,7 +1074,7 @@ function Invoke-ApplyPrefs($Ctx) {
     # never mounts and Vivaldi disables the extension itself.
     if (-not $Ctx.KeepVpn) {
         if (-not (Test-VpnPolicyDisabled $prefs)) {
-            Set-VpnPolicy $prefs $true
+            Set-VpnPolicy $prefs $false
             [void]$changed.Add("vpn policy off")
         }
         $vpnDisabled = Test-VpnDisabledByPrefs $prefs
@@ -1080,7 +1082,7 @@ function Invoke-ApplyPrefs($Ctx) {
         # --keep-vpn: undo only what a previous vslim apply wrote. A value the
         # user turned off in Vivaldi's own settings is left alone.
         if ((Test-VpnPolicyDisabled $prefs) -and (Test-VpnRecordedDisabled $Ctx)) {
-            Set-VpnPolicy $prefs $false
+            Set-VpnPolicy $prefs $true
             [void]$changed.Add("vpn policy restored")
             if ($vpnPresent) {
                 $entry = $vpnProp.Value
@@ -1765,6 +1767,8 @@ function Invoke-SelfTest {
         Assert-SelfTest ((Get-MarkerCount (Read-Text $ctx.MainPath) $script:Marker) -eq 1) "apply marker"
         Assert-SelfTest ((Get-ScriptCount (Read-Text $ctx.MainPath)) -eq 2) "apply script count"
         Assert-SelfTest (Test-PrefsApplied (Read-Json $ctx.PrefsPath) $ctx.CssDir) "prefs applied"
+        Assert-SelfTest (Test-VpnPolicyDisabled (Read-Json $ctx.PrefsPath)) "apply turns the VPN policy off"
+        Assert-SelfTest ($applyOutput -contains "  vpn     : present=True disabled=True removed=False") "apply summary reports the VPN disabled"
         Assert-SelfTest (Test-LocalStateApplied (Read-Json $ctx.LocalStatePath)) "telemetry applied"
         Assert-SelfTest (Test-Path -LiteralPath (Join-Path $ctx.CssDir "hide-decoration.css") -PathType Leaf) "css copied"
         $status = Get-Status $ctx

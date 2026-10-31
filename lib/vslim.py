@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 TOOL = "vslim"
-TOOL_VERSION = "1.0.3"
+TOOL_VERSION = "1.0.4"
 SCHEMA = 1
 
 MARKER = "VSLIM-MARKER"
