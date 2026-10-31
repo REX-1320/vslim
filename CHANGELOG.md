@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.3] — 2026-10-31
+
+### Fixed
+
+- `apply` and `revert` print their summary again on Windows. The dispatcher
+  captured the function's output while reading its exit code, so both commands
+  ran correctly but produced no visible output. The PowerShell self-test now
+  asserts that `apply` prints its summary.
+
 ## [1.0.2] — 2026-10-30
 
 ### Fixed

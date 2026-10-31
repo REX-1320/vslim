@@ -40,7 +40,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $script:Tool = "vslim"
-$script:ToolVersion = "1.0.2"
+$script:ToolVersion = "1.0.3"
 $script:Schema = 1
 $script:Marker = "VSLIM-MARKER"
 $script:MarkerLine = "<!-- VSLIM-MARKER -->"
@@ -1285,7 +1285,6 @@ function Invoke-Apply($Ctx) {
     Write-Output "  telemetry: UMA=false UKM=false crash=false"
     Write-Output ("  vivaldi stats: " + $local.Stats.note)
     if ($Ctx.DryRun) { Write-Output "  no files were written" }
-    return 0
 }
 
 function Invoke-Revert($Ctx) {
@@ -1392,7 +1391,6 @@ function Invoke-Revert($Ctx) {
         }
     }
     if ($Ctx.Purge) { Write-Output "  purge   : removed CSS, legacy rex-mods, and vslim state" }
-    return 0
 }
 
 function Add-Check($Checks, [string]$Name, [string]$Status, [string]$Detail, [string]$Fix = "") {
@@ -1762,7 +1760,8 @@ function Invoke-SelfTest {
         $prefsHash = Get-Sha256 $ctx.PrefsPath
         $localHash = Get-Sha256 $ctx.LocalStatePath
 
-        $null = Invoke-Apply $ctx
+        $applyOutput = @(Invoke-Apply $ctx)
+        Assert-SelfTest ($applyOutput -contains "apply Vivaldi Slim") "apply prints its summary"
         Assert-SelfTest ((Get-MarkerCount (Read-Text $ctx.MainPath) $script:Marker) -eq 1) "apply marker"
         Assert-SelfTest ((Get-ScriptCount (Read-Text $ctx.MainPath)) -eq 2) "apply script count"
         Assert-SelfTest (Test-PrefsApplied (Read-Json $ctx.PrefsPath) $ctx.CssDir) "prefs applied"
@@ -1935,9 +1934,11 @@ try {
     $ctx.AssumeClosed = [bool]$AssumeClosed
 
     if ($Command -eq "apply") {
-        $code = Invoke-Apply $ctx
+        Invoke-Apply $ctx
+        $code = 0
     } elseif ($Command -eq "revert") {
-        $code = Invoke-Revert $ctx
+        Invoke-Revert $ctx
+        $code = 0
     } else {
         $result = Get-Status $ctx
         Write-Status $result ($Command -eq "doctor") ([bool]$Json)
