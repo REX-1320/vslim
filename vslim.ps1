@@ -1,6 +1,6 @@
 # vslim - portable Vivaldi slimmer (Windows PowerShell 5.1).
 #
-# Commands: apply, revert, status, doctor. Run through vslim.cmd so that
+# Commands: apply, revert, status, doctor. Run through .\vslim.cmd so that
 # POSIX-style flags (--profile, --dry-run, ...) are translated.
 #
 # The tool never launches Vivaldi. It refuses to write while Vivaldi is
@@ -993,7 +993,7 @@ function Test-WritableOrFail($Ctx, [switch]$MainOnly) {
     }
     foreach ($path in $paths) {
         if (-not (Test-Writable $path)) {
-            Fail "cannot write $path; close Vivaldi and run vslim.cmd as Administrator if Vivaldi is installed under Program Files"
+            Fail "cannot write $path; close Vivaldi and run .\vslim.cmd as Administrator if Vivaldi is installed under Program Files"
         }
     }
 }
@@ -2252,7 +2252,7 @@ function Show-Help {
 vslim - portable Vivaldi slimmer and telemetry switch
 
 Usage:
-  vslim.cmd apply   [--profile NAME] [--dry-run] [--migrate-legacy]
+  .\vslim.cmd apply   [--profile NAME] [--dry-run] [--migrate-legacy]
                     [--keep-vpn | --purge-vpn]
                     [--keep-debloat]
                     [--keep-mail] [--keep-calendar] [--keep-feeds]
@@ -2263,9 +2263,9 @@ Usage:
                     [--drop-extra-panels]
                     [--high-efficiency] [--high-efficiency-aggressive]
                     [--battery-saver]
-  vslim.cmd revert  [--profile NAME] [--main-only] [--purge]
-  vslim.cmd status  [--profile NAME] [--json]
-  vslim.cmd doctor  [--profile NAME] [--json]
+  .\vslim.cmd revert  [--profile NAME] [--main-only] [--purge]
+  .\vslim.cmd status  [--profile NAME] [--json]
+  .\vslim.cmd doctor  [--profile NAME] [--json]
 
 Options:
   --profile NAME      Vivaldi profile directory name (default: Default)
@@ -2279,7 +2279,8 @@ Options:
   --keep-vpn          apply only: leave the Proton VPN extension enabled
   --purge-vpn         apply only: delete the Proton VPN extension files
   --keep-debloat      keep all Tier 1 debloat prefs (mail, calendar, feeds,
-                      translate, suggestions, background, promotions, prefetch)
+                      translate, suggestions, background, promotions,
+                      prefetch, sw-preload)
   --keep-mail         keep the Mail feature enabled
   --keep-calendar     keep the Calendar feature enabled
   --keep-feeds        keep the Feeds feature enabled

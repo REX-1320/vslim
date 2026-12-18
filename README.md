@@ -89,6 +89,18 @@ reads (`background_mode.enabled`, `browser.promotions_enabled`,
 - Keep the folder together: the entry points find `lib/`, `css/`, and
   `vslim.ps1` next to themselves.
 
+### Verified builds
+
+- **Linux:** verified on Vivaldi 8.2.4133.47 (fixture suite) and Vivaldi
+  8.3.4191.59 (live `apply` + `status`, including the version-file fallback
+  described in [UPDATES.md](UPDATES.md)).
+- **Windows:** the engine passes its built-in self-test under PowerShell 7.5.4
+  on Linux and mirrors the Linux behavior. Run `.\vslim.cmd --self-test` under
+  Windows PowerShell 5.1 on the target machine before relying on it there.
+- **8.3+ performance flags:** they write the integer enum values from
+  Vivaldi's own preference definitions; check the effect in Vivaldi after
+  enabling them.
+
 ## Install
 
 ```sh
@@ -124,6 +136,7 @@ what drifted. A healthy result looks like:
 
 ```
 [OK] prefs: ... vpn=disabled
+[OK] debloat: mail=False calendar=False feeds=False translate=False suggest=False/False bg=n/a ...
 [OK] telemetry: UMA=False UKM=False crash=False css-experiment=True
 result: applied and healthy
 ```
@@ -170,6 +183,8 @@ vslim.sh  doctor  [--profile NAME] [--json]
 | `--json` | `status`/`doctor`: machine-readable output |
 | `--self-test` | Windows only: run the built-in fixture test |
 | `--assume-closed` | Windows only: skip the running-process check (tests/automation) |
+| `--version` | print the tool version |
+| `--help` | print usage |
 
 Exit codes: `0` healthy/applied, `1` repair needed (`status`/`doctor`), `2`
 error or cannot check.

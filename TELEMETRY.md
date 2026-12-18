@@ -50,7 +50,9 @@ matching `--keep-*` flag:
 | Vivaldi 8.2 only | `background_mode.enabled`, `browser.promotions_enabled`, `preloading.prefetch_with_service_worker_enabled`, `worker.service_worker_auto_preload_enabled` | `false` |
 
 The four 8.2 keys were removed in Vivaldi 8.3. `vslim` skips them on 8.3+ and
-`status` reports `bg=n/a promos=n/a prefetch=n/a swpreload=n/a`.
+`status` reports `bg=n/a promos=n/a prefetch=n/a swpreload=n/a`. Verified live
+on Linux Vivaldi 8.3.4191.59; 8.2 behavior remains covered by the fixture
+suite.
 
 Tier 2 is opt-in via `--debloat` or individually:
 

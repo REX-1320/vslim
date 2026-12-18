@@ -34,6 +34,10 @@ All notable changes to this project are documented here. The format follows
 - Windows docs and examples use `.\vslim.cmd`; the PowerShell engine mirrors
   all new flags and has expanded `--self-test` coverage for 8.2/8.3.
 - Linux fixture suite expanded from 28 to 35 tests.
+- Documentation notes live Linux verification on Vivaldi 8.3.4191.59, the
+  version-file fallback for 8.3 updates, `--version`/`--help`, and the
+  PowerShell self-test scope (PowerShell 7.5.4 on Linux; run under Windows
+  PowerShell 5.1 on Windows).
 
 ## [1.0.4] — 2026-10-31
 

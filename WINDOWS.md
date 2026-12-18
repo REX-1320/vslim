@@ -159,10 +159,10 @@ Override with `--state-dir` and `--css-dir`.
 - Process detection uses `Get-Process vivaldi`; Linux uses `pgrep`/`ps`.
 - Symlink protection checks the Windows reparse-point attribute.
 - Atomic replacement uses `File.Replace`, with a copy fallback.
-- The Windows engine has Linux fixture parity and a built-in self-test, but it
-  has not been exercised against every Vivaldi installer variant. Run
-  `.\vslim.cmd --self-test` and then `.\vslim.cmd status` on the target
-  machine.
+- The Windows engine has Linux fixture parity and passes its built-in self-test
+  under PowerShell 7.5.4 on Linux. Run `.\vslim.cmd --self-test` under Windows
+  PowerShell 5.1 and then `.\vslim.cmd status` on the target machine; it has
+  not been exercised against every Vivaldi installer variant.
 - If Vivaldi is installed in a non-standard folder, pass `--install-dir`.
 - If Vivaldi is running, `apply` and `revert` refuse. Close all windows,
   including background/tray processes.

@@ -11,7 +11,8 @@ Linux:
   `state.<profile>.json`, `shared.json`, and `backups/`
 - `~/.local/share/vslim/css/` (or `--css-dir`): the CSS copy
 - the Vivaldi install's `resources/vivaldi/main.html`
-- the selected profile's `Preferences` (including Tier 1 debloat prefs, and
+- the selected profile's `Preferences` (including Tier 1 debloat prefs; the
+  four legacy 8.2-only prefs are written only on Vivaldi 8.2 and older; and
   `disable_reasons` for the PiP/Theme Store entries only when Tier 2 is opted
   into; no extension files are removed by those flags)
 - the shared `Local State`
@@ -24,7 +25,8 @@ Windows:
 - `%LOCALAPPDATA%\VivaldiSlim\` (or `--state-dir`): state, shared pointer,
   backups, CSS
 - the install's `resources\vivaldi\main.html`
-- the selected profile's `Preferences` (including Tier 1 debloat prefs, and
+- the selected profile's `Preferences` (including Tier 1 debloat prefs; the
+  four legacy 8.2-only prefs are written only on Vivaldi 8.2 and older; and
   `disable_reasons` for the PiP/Theme Store entries only when Tier 2 is opted
   into; no extension files are removed by those flags)
 - the shared `Local State`

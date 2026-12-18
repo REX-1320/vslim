@@ -43,6 +43,15 @@ Windows (elevated if Vivaldi is under `Program Files`):
 
 `apply` is idempotent, so running it when nothing changed is harmless.
 
+## Version detection
+
+`vslim` reads `version` or `VERSION` in the `resources/vivaldi` folder. If
+that file is missing, Linux falls back to `vivaldi-bin --version` and Windows
+falls back to the install folder's version name or `vivaldi.exe` file version.
+Vivaldi 8.3.4191.59 ships without the `version` file, so this fallback is what
+keeps the version-aware debloat set correct after such an update. Pass
+`--vivaldi-version V` to override detection explicitly.
+
 ## Version-aware debloat preferences
 
 The debloat preference set is selected from the detected Vivaldi version:
