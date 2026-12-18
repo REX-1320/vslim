@@ -1,6 +1,6 @@
 # Windows
 
-`vslim.cmd` is the entry point. It translates POSIX-style `--flags` to the
+`.\vslim.cmd` is the entry point. It translates POSIX-style `--flags` to the
 PowerShell parameters used by `vslim.ps1`, then starts Windows PowerShell 5.1.
 
 Keep the folder together:
@@ -28,21 +28,23 @@ Command Prompt or PowerShell:
 
 ```bat
 cd vslim
-vslim.cmd status
-vslim.cmd apply --dry-run
-vslim.cmd apply
-vslim.cmd status
+.\vslim.cmd status
+.\vslim.cmd apply --dry-run
+.\vslim.cmd apply
+.\vslim.cmd status
 ```
 
 Run the built-in fixture test at any time:
 
 ```bat
-vslim.cmd --self-test
+.\vslim.cmd --self-test
 ```
 
 It creates a temporary fake install and profile, applies, repairs, reverts, and
-checks a dry run. It prints `SELFTEST OK` and removes the temporary folder. It
-does not touch your real Vivaldi install or profile.
+checks a dry run, including Tier 1/Tier 2 debloat prefs, version-aware 8.2/8.3
+behavior, and the opt-in 8.3 performance flags. It prints `SELFTEST OK` and
+removes the temporary folder. It does not touch your real Vivaldi install or
+profile.
 
 ## Flag mapping
 
@@ -61,6 +63,23 @@ The `.cmd` wrapper accepts the same flags as the Linux script:
 | `--purge-vpn` | `-PurgeVpn` |
 | `--main-only` | `-MainOnly` |
 | `--keep-vpn` | `-KeepVpn` |
+| `--keep-debloat` | `-KeepDebloat` |
+| `--keep-mail` | `-KeepMail` |
+| `--keep-calendar` | `-KeepCalendar` |
+| `--keep-feeds` | `-KeepFeeds` |
+| `--keep-translate` | `-KeepTranslate` |
+| `--keep-background` | `-KeepBackground` |
+| `--keep-promotions` | `-KeepPromotions` |
+| `--keep-suggestions` | `-KeepSuggestions` |
+| `--keep-prefetch` | `-KeepPrefetch` |
+| `--keep-sw-preload` | `-KeepSwPreload` |
+| `--debloat` | `-Debloat` |
+| `--disable-pip` | `-DisablePip` |
+| `--disable-theme-store` | `-DisableThemeStore` |
+| `--drop-extra-panels` | `-DropExtraPanels` |
+| `--high-efficiency` | `-HighEfficiency` |
+| `--high-efficiency-aggressive` | `-HighEfficiencyAggressive` |
+| `--battery-saver` | `-BatterySaver` |
 | `--dry-run` | `-DryRun` |
 | `--json` | `-Json` |
 | `--self-test` | `-SelfTest` |
@@ -71,7 +90,7 @@ The `.cmd` wrapper accepts the same flags as the Linux script:
 Unknown flags are passed through unchanged, so PowerShell spelling also works:
 
 ```bat
-vslim.cmd apply -DryRun
+.\vslim.cmd apply -DryRun
 ```
 
 ## Paths
@@ -114,6 +133,14 @@ Override with `--state-dir` and `--css-dir`.
 
 - Safe-mode telemetry: UMA, UKM, and crash consent off; Vivaldi's stats ping
   remains. See [TELEMETRY.md](TELEMETRY.md).
+- Tier 1 debloat prefs on by default (Mail, Calendar, Feeds, Translate, search
+  suggestions, plus the four 8.2-only prefs), with the same `--keep-*` /
+  `--keep-debloat` opt-outs as Linux. On Vivaldi 8.3+ the four removed legacy
+  prefs are skipped and `status` shows them as `n/a`.
+- Tier 2 opt-in flags (`--debloat`, `--disable-pip`, `--disable-theme-store`,
+  `--drop-extra-panels`) and 8.3+ performance flags (`--high-efficiency`,
+  `--high-efficiency-aggressive`, `--battery-saver`) behave the same as on
+  Linux; performance flags are ignored with a warning on 8.2.
 - Proton VPN extension `jplgfhpmjnbigmhklmmbgecoobifkmpa` disabled via
   `vivaldi.policy.vpn_enabled=false` plus `disable_reasons` (`1` = user action,
   `65536` = blocked by policy), not deleted unless `--purge-vpn`.
@@ -132,10 +159,10 @@ Override with `--state-dir` and `--css-dir`.
 - Process detection uses `Get-Process vivaldi`; Linux uses `pgrep`/`ps`.
 - Symlink protection checks the Windows reparse-point attribute.
 - Atomic replacement uses `File.Replace`, with a copy fallback.
-- The Windows engine is best-effort: it has been statically checked and has a
-  built-in self-test, but it has not been exercised against every Vivaldi
-  installer variant. Run `vslim.cmd --self-test` and then `vslim.cmd status`
-  on the target machine.
+- The Windows engine has Linux fixture parity and a built-in self-test, but it
+  has not been exercised against every Vivaldi installer variant. Run
+  `.\vslim.cmd --self-test` and then `.\vslim.cmd status` on the target
+  machine.
 - If Vivaldi is installed in a non-standard folder, pass `--install-dir`.
 - If Vivaldi is running, `apply` and `revert` refuse. Close all windows,
   including background/tray processes.
@@ -145,7 +172,7 @@ Override with `--state-dir` and `--css-dir`.
 **`Vivaldi install not found`** — pass the `resources\vivaldi` folder:
 
 ```bat
-vslim.cmd status --install-dir "%LOCALAPPDATA%\Vivaldi\Application\8.2.4133.47\resources\vivaldi"
+.\vslim.cmd status --install-dir "%LOCALAPPDATA%\Vivaldi\Application\8.3.4191.59\resources\vivaldi"
 ```
 
 **`cannot write ... run as Administrator`** — reopen Command Prompt or
@@ -157,7 +184,7 @@ Use one of those names, or pass `--profile-dir`.
 **`Vivaldi is running`** — close Vivaldi completely. `status` and `doctor` are
 safe while it runs; `apply` and `revert` are not.
 
-**PowerShell says the script is blocked** — use `vslim.cmd`, which sets
+**PowerShell says the script is blocked** — use `.\vslim.cmd`, which sets
 `-ExecutionPolicy Bypass` for the child process. If your organization blocks
 that, run `powershell -ExecutionPolicy Bypass -File vslim.ps1 ...` only if your
 policy allows it.

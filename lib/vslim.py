@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 TOOL = "vslim"
-TOOL_VERSION = "1.0.4"
+TOOL_VERSION = "1.0.5"
 SCHEMA = 1
 
 MARKER = "VSLIM-MARKER"
@@ -39,6 +39,8 @@ BUNDLE_TAG = '<script src="bundle.js"></script>'
 BACKGROUND_TAG = '<script src="background-common-bundle.js"></script>'
 
 VPN_EXTENSION_ID = "jplgfhpmjnbigmhklmmbgecoobifkmpa"
+PIP_EXTENSION_ID = "jffbochibkahlbbmanpmndnhmeliecah"
+THEME_STORE_EXTENSION_ID = "lglfeioladcfajpjdnghbfgohdihdnfl"
 VPN_EXTENSION_NAME = "Proton VPN: Fast & Secure"
 # Two keys have to agree or Vivaldi turns the VPN back on by itself:
 #   * vivaldi.policy.vpn_enabled is Vivaldi's own kill switch
@@ -76,10 +78,39 @@ KNOWN_REMOVE_PANELS = {
     "PanelContacts",
     "PanelNotes",
     "PanelWeb",
+    "PanelTranslate",
+    "PanelReadingList",
+    "PanelSession",
+    "PanelWindow",
 }
 CSS_MODS_EXPERIMENT = "vivaldi-css-mods@1"
 
+# Panels dropped only when --drop-extra-panels is requested (opt-in Tier 2).
+EXTRA_PANELS = {"PanelReadingList", "PanelSession", "PanelWindow"}
+
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+\.\d+")
+
+# Vivaldi 8.3 removed four Chromium/Vivaldi prefs that 8.2 still reads. Keep
+# the legacy debloat set for 8.2, and use the 8.3+ set on newer builds.
+LEGACY_DEBLOAT_LAST = (8, 2)
+PERF_DEBLOAT_FIRST = (8, 3)
+
+
+def version_number(version: str) -> tuple[int, int] | None:
+    match = re.match(r"(\d+)\.(\d+)", version or "")
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def legacy_debloat_supported(version: str) -> bool:
+    number = version_number(version)
+    return number is not None and number <= LEGACY_DEBLOAT_LAST
+
+
+def perf_debloat_supported(version: str) -> bool:
+    number = version_number(version)
+    return number is None or number >= PERF_DEBLOAT_FIRST
 
 
 class VslimError(Exception):
@@ -791,6 +822,22 @@ def apply_prefs(
     keep_vpn: bool,
     purge_vpn: bool,
     dry_run: bool,
+    keep_debloat: bool = False,
+    keep_mail: bool = False,
+    keep_calendar: bool = False,
+    keep_feeds: bool = False,
+    keep_translate: bool = False,
+    keep_background: bool = False,
+    keep_promotions: bool = False,
+    keep_suggestions: bool = False,
+    keep_prefetch: bool = False,
+    keep_sw_preload: bool = False,
+    disable_pip: bool = False,
+    disable_theme_store: bool = False,
+    drop_extra_panels: bool = False,
+    high_efficiency: bool = False,
+    high_efficiency_aggressive: bool = False,
+    battery_saver: bool = False,
 ) -> dict[str, Any]:
     prefs = read_json(profile.prefs, "Preferences")
     label = f"Preferences.{safe_profile_label(profile.name)}"
@@ -813,6 +860,90 @@ def apply_prefs(
         dashboard["enabled"] = False
         changed.append("dashboard")
 
+    # Tier 1 debloat prefs. Each is written unless the user opted to keep it.
+    debloat = not keep_debloat
+    legacy = legacy_debloat_supported(install.version)
+    perf = perf_debloat_supported(install.version)
+    if debloat and not keep_mail:
+        feats = get_dict(v, "features", "vivaldi.features")
+        if feats.get("mail") is not False:
+            feats["mail"] = False
+            changed.append("feature mail")
+    if debloat and not keep_calendar:
+        feats = get_dict(v, "features", "vivaldi.features")
+        if feats.get("calendar") is not False:
+            feats["calendar"] = False
+            changed.append("feature calendar")
+    if debloat and not keep_feeds:
+        feats = get_dict(v, "features", "vivaldi.features")
+        if feats.get("feeds") is not False:
+            feats["feeds"] = False
+            changed.append("feature feeds")
+    if debloat and not keep_translate:
+        tr = get_dict(v, "translate", "vivaldi.translate")
+        if tr.get("enabled") is not False:
+            tr["enabled"] = False
+            changed.append("translate")
+    if debloat and legacy and not keep_background:
+        bg = prefs.get("background_mode")
+        if not isinstance(bg, dict):
+            bg = {}
+            prefs["background_mode"] = bg
+        if bg.get("enabled") is not False:
+            bg["enabled"] = False
+            changed.append("background mode")
+    if debloat and legacy and not keep_promotions:
+        browser = get_dict(prefs, "browser", "browser")
+        if browser.get("promotions_enabled") is not False:
+            browser["promotions_enabled"] = False
+            changed.append("promotions")
+    if debloat and not keep_suggestions:
+        addr_search = get_dict(get_dict(v, "address_bar", "vivaldi.address_bar"), "search", "vivaldi.address_bar.search")
+        if addr_search.get("suggest_enabled") is not False:
+            addr_search["suggest_enabled"] = False
+            changed.append("search suggestions")
+        search = get_dict(prefs, "search", "search")
+        if search.get("suggest_enabled") is not False:
+            search["suggest_enabled"] = False
+            changed.append("chromium search suggestions")
+    if debloat and legacy and not keep_prefetch:
+        preloading = get_dict(prefs, "preloading", "preloading")
+        if preloading.get("prefetch_with_service_worker_enabled") is not False:
+            preloading["prefetch_with_service_worker_enabled"] = False
+            changed.append("prefetch")
+    if debloat and legacy and not keep_sw_preload:
+        worker = get_dict(prefs, "worker", "worker")
+        if worker.get("service_worker_auto_preload_enabled") is not False:
+            worker["service_worker_auto_preload_enabled"] = False
+            changed.append("service worker preload")
+
+    # Opt-in Vivaldi 8.3+ performance tuning (Chromium integer enums).
+    if (high_efficiency or high_efficiency_aggressive) and not perf:
+        print(
+            "warning: --high-efficiency is only supported on Vivaldi 8.3+; ignored",
+            file=sys.stderr,
+        )
+    elif high_efficiency or high_efficiency_aggressive:
+        tuning = get_dict(prefs, "performance_tuning", "performance_tuning")
+        mode = get_dict(tuning, "high_efficiency_mode", "performance_tuning.high_efficiency_mode")
+        if mode.get("state") != 1:
+            mode["state"] = 1
+            changed.append("high efficiency mode")
+        if high_efficiency_aggressive and mode.get("aggressiveness") != 1:
+            mode["aggressiveness"] = 1
+            changed.append("high efficiency aggressive")
+    if battery_saver and not perf:
+        print(
+            "warning: --battery-saver is only supported on Vivaldi 8.3+; ignored",
+            file=sys.stderr,
+        )
+    elif battery_saver:
+        tuning = get_dict(prefs, "performance_tuning", "performance_tuning")
+        saver = get_dict(tuning, "battery_saver_mode", "performance_tuning.battery_saver_mode")
+        if saver.get("state") != 1:
+            saver["state"] = 1
+            changed.append("battery saver mode")
+
     dropped: list[str] = []
     unknown: list[str] = []
     panels = v.get("panels")
@@ -824,7 +955,12 @@ def apply_prefs(
                 if not isinstance(entry, dict):
                     raise VslimError("vivaldi.panels.elements contains a non-object entry")
                 panel_id = entry.get("id")
-                if panel_id in PANEL_ELEMENTS_KEEP:
+                keep_panel = panel_id in PANEL_ELEMENTS_KEEP
+                if keep_panel and panel_id == "PanelTranslate" and debloat and not keep_translate:
+                    keep_panel = False
+                if keep_panel and panel_id in EXTRA_PANELS and drop_extra_panels:
+                    keep_panel = False
+                if keep_panel:
                     kept.append(entry)
                     continue
                 if isinstance(panel_id, str):
@@ -905,6 +1041,23 @@ def apply_prefs(
                     del entry["state"]
                     changed.append("vpn legacy state removed")
         vpn_disabled = vpn_disabled_by_prefs(prefs)
+
+    # Tier 2: optionally disable the PiP and Theme Store component extensions.
+    if disable_pip or disable_theme_store:
+        ext_settings = obj(obj(prefs.get("extensions")).get("settings"))
+        for ext_id, flag in (
+            (PIP_EXTENSION_ID, disable_pip),
+            (THEME_STORE_EXTENSION_ID, disable_theme_store),
+        ):
+            if not flag:
+                continue
+            entry = ext_settings.get(ext_id)
+            if isinstance(entry, dict):
+                reasons = set(vpn_disable_reasons(entry))
+                reasons.add(VPN_DISABLE_USER_ACTION)
+                entry["disable_reasons"] = sorted(reasons)
+                entry.pop("state", None)
+                changed.append(f"{ext_id} disabled")
 
     extension_dir = profile.directory / "Extensions" / VPN_EXTENSION_ID
     if purge_vpn and not keep_vpn and extension_dir.is_dir():
@@ -1059,6 +1212,7 @@ def write_state(
         "vpn_present": prefs_info.get("vpn_present"),
         "vpn_disabled": prefs_info.get("vpn_disabled"),
         "vpn_removed": prefs_info.get("vpn_removed"),
+        "debloat_options": prefs_info.get("debloat_options"),
         "telemetry": {
             "user_experience_metrics.reporting_enabled": False,
             "url_keyed_anonymized_data_collection.enabled": False,
@@ -1139,6 +1293,10 @@ def apply_command(args: argparse.Namespace) -> int:
         action, main_backup = apply_main(
             install, paths, args.migrate_legacy, args.dry_run
         )
+        debloat = bool(getattr(args, "debloat", False))
+        disable_pip = bool(getattr(args, "disable_pip", False) or debloat)
+        disable_theme_store = bool(getattr(args, "disable_theme_store", False) or debloat)
+        drop_extra_panels = bool(getattr(args, "drop_extra_panels", False) or debloat)
         prefs_info = apply_prefs(
             profile,
             install,
@@ -1147,8 +1305,42 @@ def apply_command(args: argparse.Namespace) -> int:
             args.keep_vpn,
             args.purge_vpn,
             args.dry_run,
+            keep_debloat=args.keep_debloat,
+            keep_mail=args.keep_mail,
+            keep_calendar=args.keep_calendar,
+            keep_feeds=args.keep_feeds,
+            keep_translate=args.keep_translate,
+            keep_background=args.keep_background,
+            keep_promotions=args.keep_promotions,
+            keep_suggestions=args.keep_suggestions,
+            keep_prefetch=args.keep_prefetch,
+            keep_sw_preload=args.keep_sw_preload,
+            disable_pip=disable_pip,
+            disable_theme_store=disable_theme_store,
+            drop_extra_panels=drop_extra_panels,
+            high_efficiency=bool(getattr(args, "high_efficiency", False) or getattr(args, "high_efficiency_aggressive", False)),
+            high_efficiency_aggressive=bool(getattr(args, "high_efficiency_aggressive", False)),
+            battery_saver=bool(getattr(args, "battery_saver", False)),
         )
         local_state_info = apply_local_state(profile, install, paths, args.dry_run)
+        prefs_info["debloat_options"] = {
+            "keep_debloat": bool(args.keep_debloat),
+            "keep_mail": bool(args.keep_mail),
+            "keep_calendar": bool(args.keep_calendar),
+            "keep_feeds": bool(args.keep_feeds),
+            "keep_translate": bool(args.keep_translate),
+            "keep_background": bool(args.keep_background),
+            "keep_promotions": bool(args.keep_promotions),
+            "keep_suggestions": bool(args.keep_suggestions),
+            "keep_prefetch": bool(args.keep_prefetch),
+            "keep_sw_preload": bool(args.keep_sw_preload),
+            "disable_pip": disable_pip,
+            "disable_theme_store": disable_theme_store,
+            "drop_extra_panels": drop_extra_panels,
+            "high_efficiency": bool(getattr(args, "high_efficiency", False) or getattr(args, "high_efficiency_aggressive", False)),
+            "high_efficiency_aggressive": bool(getattr(args, "high_efficiency_aggressive", False)),
+            "battery_saver": bool(getattr(args, "battery_saver", False)),
+        }
         write_state(
             install,
             profile,
@@ -1233,6 +1425,27 @@ def vpn_kept_by_state(paths: StatePaths) -> bool:
         and state.get("vpn_disabled") is False
         and state.get("vpn_removed") is not True
     )
+
+
+def debloat_options_from_state(paths: StatePaths) -> dict[str, bool]:
+    """Return recorded debloat options (default all applied for new schema)."""
+    if not paths.state_file.is_file():
+        return {}
+    try:
+        state = read_json(paths.state_file, paths.state_file.name)
+    except VslimError:
+        return {}
+    opts = state.get("debloat_options")
+    if not isinstance(opts, dict):
+        return {}
+    return {k: bool(v) for k, v in opts.items() if isinstance(v, bool)}
+
+
+def tier1_applied(opts: dict[str, bool], keep_key: str) -> bool:
+    """True when a Tier 1 pref was meant to be changed by the recorded apply."""
+    if not opts or opts.get("keep_debloat"):
+        return False
+    return not opts.get(keep_key, True)
 
 
 def backup_matches_current(backup: Path, current: bytes, marker_line: str) -> bool:
@@ -1443,6 +1656,83 @@ def status_checks(
             vpn_display = "enabled(kept)"
         else:
             vpn_display = "enabled"
+
+        opts = debloat_options_from_state(paths)
+        legacy = legacy_debloat_supported(install.version)
+        perf = perf_debloat_supported(install.version)
+        debloat_detail_parts = []
+        debloat_ok = True
+
+        feats = obj(v.get("features"))
+        for feat in ("mail", "calendar", "feeds"):
+            applied = tier1_applied(opts, "keep_" + feat)
+            val = feats.get(feat)
+            debloat_detail_parts.append(f"{feat}={val}")
+            if applied and val is not False:
+                debloat_ok = False
+        applied = tier1_applied(opts, "keep_translate")
+        tr_val = obj(v.get("translate")).get("enabled")
+        debloat_detail_parts.append(f"translate={tr_val}")
+        if applied and tr_val is not False:
+            debloat_ok = False
+        addr_sug = obj(obj(v.get("address_bar")).get("search")).get("suggest_enabled")
+        top_sug = obj(prefs.get("search")).get("suggest_enabled")
+        debloat_detail_parts.append(f"suggest={addr_sug}/{top_sug}")
+        applied = tier1_applied(opts, "keep_suggestions")
+        if applied and not (addr_sug is False and top_sug is False):
+            debloat_ok = False
+
+        # 8.2-only legacy prefs (removed in 8.3).
+        bg_val = obj(prefs.get("background_mode")).get("enabled")
+        promo_val = obj(prefs.get("browser")).get("promotions_enabled")
+        pref_val = obj(prefs.get("preloading")).get("prefetch_with_service_worker_enabled")
+        sw_val = obj(prefs.get("worker")).get("service_worker_auto_preload_enabled")
+        if legacy:
+            for key, keep_key, val in (
+                ("bg", "keep_background", bg_val),
+                ("promos", "keep_promotions", promo_val),
+                ("prefetch", "keep_prefetch", pref_val),
+                ("swpreload", "keep_sw_preload", sw_val),
+            ):
+                applied = tier1_applied(opts, keep_key)
+                debloat_detail_parts.append(f"{key}={val}")
+                if applied and val is not False:
+                    debloat_ok = False
+        else:
+            debloat_detail_parts.append("bg=n/a promos=n/a prefetch=n/a swpreload=n/a")
+
+        # Opt-in 8.3+ performance tuning.
+        tuning = obj(prefs.get("performance_tuning"))
+        he_mode = obj(tuning.get("high_efficiency_mode"))
+        he_state = he_mode.get("state")
+        he_aggr = he_mode.get("aggressiveness")
+        bs_state = obj(tuning.get("battery_saver_mode")).get("state")
+        if opts.get("high_efficiency") and perf:
+            if he_state != 1:
+                debloat_ok = False
+            if opts.get("high_efficiency_aggressive") and he_aggr != 1:
+                debloat_ok = False
+        if opts.get("battery_saver") and perf and bs_state != 1:
+            debloat_ok = False
+        if opts.get("high_efficiency"):
+            debloat_detail_parts.append(f"higheff={he_state}/{he_aggr}")
+        if opts.get("battery_saver"):
+            debloat_detail_parts.append(f"batterysaver={bs_state}")
+
+        ext_settings = obj(obj(prefs.get("extensions")).get("settings"))
+        pip_entry = ext_settings.get(PIP_EXTENSION_ID)
+        ts_entry = ext_settings.get(THEME_STORE_EXTENSION_ID)
+        pip_disabled = isinstance(pip_entry, dict) and vpn_is_disabled(pip_entry)
+        ts_disabled = isinstance(ts_entry, dict) and vpn_is_disabled(ts_entry)
+        if opts.get("disable_pip"):
+            if not (pip_entry is None or pip_disabled):
+                debloat_ok = False
+        if opts.get("disable_theme_store"):
+            if not (ts_entry is None or ts_disabled):
+                debloat_ok = False
+        debloat_detail_parts.append("pip=" + ("disabled" if pip_disabled else ("present" if pip_entry is not None else "absent")))
+        debloat_detail_parts.append("themestore=" + ("disabled" if ts_disabled else ("present" if ts_entry is not None else "absent")))
+
         result["prefs"] = {
             "toolbar": toolbar,
             "status_bar": status_bar,
@@ -1453,6 +1743,22 @@ def status_checks(
             "vpn_disabled": vpn_disabled,
             "vpn_policy_disabled": vpn_policy,
             "vpn_reasons": vpn_reasons,
+            "debloat": {
+                "mail": feats.get("mail"),
+                "calendar": feats.get("calendar"),
+                "feeds": feats.get("feeds"),
+                "translate": tr_val,
+                "background": bg_val,
+                "promotions": promo_val,
+                "suggest": addr_sug,
+                "prefetch": pref_val,
+                "sw_preload": sw_val,
+                "high_efficiency": he_state,
+                "high_efficiency_aggressiveness": he_aggr,
+                "battery_saver": bs_state,
+                "pip_disabled": pip_disabled,
+                "theme_store_disabled": ts_disabled,
+            },
         }
         prefs_ok = (
             toolbar == PANEL_TOOLBAR_KEEP
@@ -1461,12 +1767,19 @@ def status_checks(
             and css_pref == str(paths.css_dir)
             and not dropped
             and (not vpn_present or vpn_disabled or vpn_kept)
+            and debloat_ok
         )
         add(
             "prefs",
             "pass" if prefs_ok else "fail",
             f"toolbar={toolbar} status={status_bar} dashboard={dashboard} css={css_pref} vpn={vpn_display}",
             "run apply" if not prefs_ok else "",
+        )
+        add(
+            "debloat",
+            "pass" if debloat_ok else "fail",
+            " ".join(debloat_detail_parts),
+            "run apply" if not debloat_ok else "",
         )
     except (OSError, VslimError) as exc:
         add("prefs", "fail", str(exc), "run apply")
@@ -1600,6 +1913,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--purge-vpn", action="store_true", help="delete the Proton VPN extension files (irreversible)")
     parser.add_argument("--main-only", action="store_true", help="revert only main.html")
     parser.add_argument("--keep-vpn", action="store_true", help="do not disable the Proton VPN extension")
+    parser.add_argument("--keep-debloat", action="store_true", help="skip all Tier 1 debloat prefs")
+    parser.add_argument("--keep-mail", action="store_true", help="keep Vivaldi Mail feature enabled")
+    parser.add_argument("--keep-calendar", action="store_true", help="keep Vivaldi Calendar feature enabled")
+    parser.add_argument("--keep-feeds", action="store_true", help="keep Vivaldi Feeds feature enabled")
+    parser.add_argument("--keep-translate", action="store_true", help="keep Vivaldi Translate enabled")
+    parser.add_argument("--keep-background", action="store_true", help="keep background mode enabled")
+    parser.add_argument("--keep-promotions", action="store_true", help="keep Vivaldi promotions enabled")
+    parser.add_argument("--keep-suggestions", action="store_true", help="keep search suggestions enabled")
+    parser.add_argument("--keep-prefetch", action="store_true", help="keep prefetch with service worker enabled")
+    parser.add_argument("--keep-sw-preload", action="store_true", help="keep service worker auto-preload enabled")
+    parser.add_argument("--debloat", action="store_true", help="opt into Tier 2 debloat (PiP, Theme Store, extra panels)")
+    parser.add_argument("--disable-pip", action="store_true", help="disable the Picture-in-Picture component extension")
+    parser.add_argument("--disable-theme-store", action="store_true", help="disable the Theme Store component extension")
+    parser.add_argument("--drop-extra-panels", action="store_true", help="drop ReadingList/Session/Window panels")
+    parser.add_argument("--high-efficiency", action="store_true", help="enable Chromium high-efficiency (Memory Saver) mode (Vivaldi 8.3+)")
+    parser.add_argument("--high-efficiency-aggressive", action="store_true", help="enable high-efficiency mode with aggressive discarding")
+    parser.add_argument("--battery-saver", action="store_true", help="enable battery saver mode (Vivaldi 8.3+)")
     parser.add_argument("--dry-run", action="store_true", help="check and print the plan without writing")
     parser.add_argument("--json", action="store_true", help="machine-readable status/doctor")
     parser.add_argument("--version", action="store_true", help="print the tool version")
@@ -1625,6 +1955,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.keep_vpn and args.purge_vpn:
             raise VslimError("--keep-vpn and --purge-vpn cannot be combined")
+        if args.command != "apply" and (args.keep_debloat or args.keep_mail or args.keep_calendar or args.keep_feeds or args.keep_translate or args.keep_background or args.keep_promotions or args.keep_suggestions or args.keep_prefetch or args.keep_sw_preload or args.debloat or args.disable_pip or args.disable_theme_store or args.drop_extra_panels or args.high_efficiency or args.high_efficiency_aggressive or args.battery_saver):
+            raise VslimError("debloat flags only apply to the apply command")
         if args.dry_run and args.command != "apply":
             raise VslimError("--dry-run is only supported for apply")
         if args.command != "apply" and (args.purge_vpn or args.keep_vpn or args.migrate_legacy):

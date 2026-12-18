@@ -216,7 +216,7 @@ test_apply_patches_and_backs_up() {
   assert_eq "overlay" "$(prefs_value 'd["vivaldi"]["status_bar"]["display"]')" "status bar"
   assert_eq "False" "$(prefs_value 'd["vivaldi"]["dashboard"]["enabled"]')" "dashboard"
   assert_eq "$CSS" "$(prefs_value 'd["vivaldi"]["appearance"]["css_ui_mods_directory"]')" "css pref"
-  assert_eq "['PanelBookmarks', 'PanelReadingList', 'PanelDownloads', 'PanelHistory', 'PanelWindow', 'PanelTranslate', 'PanelSession']" "$(prefs_value '[e["id"] for e in d["vivaldi"]["panels"]["elements"]]')" "panels"
+  assert_eq "['PanelBookmarks', 'PanelReadingList', 'PanelDownloads', 'PanelHistory', 'PanelWindow', 'PanelSession']" "$(prefs_value '[e["id"] for e in d["vivaldi"]["panels"]["elements"]]')" "panels"
   assert_eq "[1]" "$(prefs_value 'd["extensions"]["settings"]["'"$VPN_ID"'"]["disable_reasons"]')" "vpn disable reasons"
   assert_eq "None" "$(prefs_value 'd["extensions"]["settings"]["'"$VPN_ID"'"].get("state")')" "legacy vpn state absent"
   assert_eq "True" "$(prefs_value 'd["unrelated"]["keep"]')" "unrelated prefs"
@@ -669,6 +669,162 @@ assert data.count(b"<script") == 2, "script count"
 PY
   run_vslim revert >/dev/null 2>&1
   assert_eq "$before" "$(sha "$INSTALL/main.html")" "CRLF file restored"
+}
+
+test_debloat_defaults() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  run_vslim apply >/dev/null 2>&1
+  assert_eq "False" "$(prefs_value 'd["vivaldi"]["features"]["mail"]')" "mail disabled"
+  assert_eq "False" "$(prefs_value 'd["vivaldi"]["features"]["calendar"]')" "calendar disabled"
+  assert_eq "False" "$(prefs_value 'd["vivaldi"]["features"]["feeds"]')" "feeds disabled"
+  assert_eq "False" "$(prefs_value 'd["vivaldi"]["translate"]["enabled"]')" "translate disabled"
+  assert_eq "False" "$(prefs_value 'd["vivaldi"]["address_bar"]["search"]["suggest_enabled"]')" "address bar suggestions disabled"
+  assert_eq "False" "$(prefs_value 'd["search"]["suggest_enabled"]')" "search suggestions disabled"
+  assert_eq "False" "$(prefs_value 'd["background_mode"]["enabled"]')" "8.2 background disabled"
+  assert_eq "False" "$(prefs_value 'd["browser"]["promotions_enabled"]')" "8.2 promotions disabled"
+  assert_eq "False" "$(prefs_value 'd["preloading"]["prefetch_with_service_worker_enabled"]')" "8.2 prefetch disabled"
+  assert_eq "False" "$(prefs_value 'd["worker"]["service_worker_auto_preload_enabled"]')" "8.2 service worker preload disabled"
+  assert_eq "False" "$(prefs_value '"PanelTranslate" in [e["id"] for e in d["vivaldi"]["panels"]["elements"]]')" "translate panel dropped"
+  assert_eq "True" "$(prefs_value '"PanelReadingList" in [e["id"] for e in d["vivaldi"]["panels"]["elements"]]')" "extra panels kept by default"
+  local out
+  out="$(run_vslim status 2>&1)"
+  assert_contains "$out" "[OK] prefs:" "prefs healthy after debloat"
+  assert_contains "$out" "[OK] debloat:" "debloat healthy"
+}
+
+test_debloat_keep_flags() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  run_vslim apply \
+    --keep-mail --keep-calendar --keep-feeds --keep-translate \
+    --keep-background --keep-promotions --keep-suggestions \
+    --keep-prefetch --keep-sw-preload >/dev/null 2>&1
+  assert_eq "None" "$(prefs_value 'd["vivaldi"].get("features", {}).get("mail")')" "mail kept"
+  assert_eq "None" "$(prefs_value 'd["vivaldi"].get("features", {}).get("calendar")')" "calendar kept"
+  assert_eq "None" "$(prefs_value 'd["vivaldi"].get("features", {}).get("feeds")')" "feeds kept"
+  assert_eq "None" "$(prefs_value 'd["vivaldi"].get("translate", {}).get("enabled")')" "translate kept"
+  assert_eq "None" "$(prefs_value 'd["vivaldi"].get("address_bar", {}).get("search", {}).get("suggest_enabled")')" "address bar suggestions kept"
+  assert_eq "None" "$(prefs_value 'd.get("search", {}).get("suggest_enabled")')" "search suggestions kept"
+  assert_eq "None" "$(prefs_value 'd.get("background_mode", {}).get("enabled")')" "background kept"
+  assert_eq "None" "$(prefs_value 'd.get("browser", {}).get("promotions_enabled")')" "promotions kept"
+  assert_eq "None" "$(prefs_value 'd.get("preloading", {}).get("prefetch_with_service_worker_enabled")')" "prefetch kept"
+  assert_eq "None" "$(prefs_value 'd.get("worker", {}).get("service_worker_auto_preload_enabled")')" "service worker preload kept"
+  assert_eq "True" "$(prefs_value '"PanelTranslate" in [e["id"] for e in d["vivaldi"]["panels"]["elements"]]')" "translate panel kept"
+  run_vslim status >/dev/null 2>&1 || fail "status must pass after individual keep flags"
+
+  new_fixture "$TESTTMP/${FUNCNAME}-all"
+  run_vslim apply --keep-debloat >/dev/null 2>&1
+  assert_eq "None" "$(prefs_value 'd["vivaldi"].get("features", {}).get("mail")')" "keep-debloat keeps mail"
+  assert_eq "None" "$(prefs_value 'd["vivaldi"].get("translate", {}).get("enabled")')" "keep-debloat keeps translate"
+  assert_eq "None" "$(prefs_value 'd.get("background_mode", {}).get("enabled")')" "keep-debloat keeps background"
+  assert_eq "None" "$(prefs_value 'd.get("search", {}).get("suggest_enabled")')" "keep-debloat keeps suggestions"
+  assert_eq "True" "$(prefs_value '"PanelReadingList" in [e["id"] for e in d["vivaldi"]["panels"]["elements"]]')" "extra panels kept"
+  local out
+  out="$(run_vslim status 2>&1)"
+  assert_contains "$out" "[OK] debloat:" "keep-debloat status healthy"
+}
+
+test_debloat_tier2_bundle() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  python3 - "$PROFILE/Preferences" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+s = d["extensions"]["settings"]
+s["jffbochibkahlbbmanpmndnhmeliecah"] = {"disable_reasons": [4]}
+s["lglfeioladcfajpjdnghbfgohdihdnfl"] = {"state": 1}
+json.dump(d, open(p, "w"))
+PY
+  run_vslim apply --debloat >/dev/null 2>&1
+  assert_eq "[1, 4]" "$(prefs_value 'd["extensions"]["settings"]["jffbochibkahlbbmanpmndnhmeliecah"]["disable_reasons"]')" "PiP disabled and existing reasons merged"
+  assert_eq "[1]" "$(prefs_value 'd["extensions"]["settings"]["lglfeioladcfajpjdnghbfgohdihdnfl"]["disable_reasons"]')" "Theme Store disabled"
+  assert_eq "None" "$(prefs_value 'd["extensions"]["settings"]["lglfeioladcfajpjdnghbfgohdihdnfl"].get("state")')" "Theme Store state removed"
+  assert_eq "False" "$(prefs_value 'any(e["id"] in ("PanelTranslate", "PanelReadingList", "PanelSession", "PanelWindow") for e in d["vivaldi"]["panels"]["elements"])')" "translate and extra panels dropped"
+  local out
+  out="$(run_vslim status 2>&1)"
+  assert_contains "$out" "[OK] debloat:" "tier2 status healthy"
+}
+
+test_debloat_individual_flags() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  python3 - "$PROFILE/Preferences" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+s = d["extensions"]["settings"]
+s["jffbochibkahlbbmanpmndnhmeliecah"] = {"disable_reasons": []}
+s["lglfeioladcfajpjdnghbfgohdihdnfl"] = {"disable_reasons": []}
+json.dump(d, open(p, "w"))
+PY
+  run_vslim apply --keep-debloat --disable-pip --disable-theme-store --drop-extra-panels >/dev/null 2>&1
+  assert_eq "[1]" "$(prefs_value 'd["extensions"]["settings"]["jffbochibkahlbbmanpmndnhmeliecah"]["disable_reasons"]')" "PiP disabled individually"
+  assert_eq "[1]" "$(prefs_value 'd["extensions"]["settings"]["lglfeioladcfajpjdnghbfgohdihdnfl"]["disable_reasons"]')" "Theme Store disabled individually"
+  assert_eq "None" "$(prefs_value 'd["vivaldi"].get("features", {}).get("mail")')" "keep-debloat skips tier 1"
+  assert_eq "True" "$(prefs_value '"PanelTranslate" in [e["id"] for e in d["vivaldi"]["panels"]["elements"]]')" "translate panel kept without tier 1"
+  assert_eq "False" "$(prefs_value 'any(e["id"] in ("PanelReadingList", "PanelSession", "PanelWindow") for e in d["vivaldi"]["panels"]["elements"])')" "extra panels dropped individually"
+  run_vslim status >/dev/null 2>&1 || fail "status must pass after individual tier 2 flags"
+}
+
+test_debloat_version_aware_83() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  printf '8.3.4191.59\n' > "$INSTALL/version"
+  run_vslim apply >/dev/null 2>&1
+  assert_eq "False" "$(prefs_value 'd["vivaldi"]["features"]["mail"]')" "8.3 mail disabled"
+  assert_eq "False" "$(prefs_value 'd["vivaldi"]["translate"]["enabled"]')" "8.3 translate disabled"
+  assert_eq "False" "$(prefs_value 'd["search"]["suggest_enabled"]')" "8.3 suggestions disabled"
+  assert_eq "None" "$(prefs_value 'd.get("background_mode")')" "8.3 skips legacy background"
+  assert_eq "None" "$(prefs_value 'd.get("browser", {}).get("promotions_enabled")')" "8.3 skips legacy promotions"
+  assert_eq "None" "$(prefs_value 'd.get("preloading")')" "8.3 skips legacy prefetch"
+  assert_eq "None" "$(prefs_value 'd.get("worker")')" "8.3 skips legacy worker"
+  local out
+  out="$(run_vslim status 2>&1)"
+  assert_contains "$out" "[OK] debloat:" "8.3 status healthy"
+  assert_contains "$out" "bg=n/a" "8.3 legacy prefs shown as n/a"
+
+  run_vslim apply --high-efficiency-aggressive --battery-saver >/dev/null 2>&1
+  assert_eq "1" "$(prefs_value 'd["performance_tuning"]["high_efficiency_mode"]["state"]')" "high efficiency state"
+  assert_eq "1" "$(prefs_value 'd["performance_tuning"]["high_efficiency_mode"]["aggressiveness"]')" "high efficiency aggressive"
+  assert_eq "1" "$(prefs_value 'd["performance_tuning"]["battery_saver_mode"]["state"]')" "battery saver state"
+  out="$(run_vslim status 2>&1)"
+  assert_contains "$out" "higheff=1/1" "status reports high efficiency"
+  assert_contains "$out" "batterysaver=1" "status reports battery saver"
+}
+
+test_debloat_perf_requires_83() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  local out
+  out="$(run_vslim apply --high-efficiency --battery-saver 2>&1)"
+  assert_contains "$out" "only supported on Vivaldi 8.3+" "8.2 perf warning"
+  assert_eq "None" "$(prefs_value 'd.get("performance_tuning")')" "8.2 ignores perf prefs"
+  assert_eq "False" "$(prefs_value 'd["background_mode"]["enabled"]')" "8.2 legacy prefs still applied"
+  run_vslim status >/dev/null 2>&1 || fail "status must pass after ignored perf flags"
+}
+
+test_debloat_drift_repair_and_old_state() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  run_vslim apply >/dev/null 2>&1
+  python3 - "$PROFILE/Preferences" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["vivaldi"]["features"]["mail"] = True
+json.dump(d, open(p, "w"))
+PY
+  local out
+  if out="$(run_vslim status 2>&1)"; then
+    fail "status must fail when a debloat pref drifts"
+  fi
+  assert_contains "$out" "mail=True" "drift shown in debloat detail"
+  run_vslim apply >/dev/null 2>&1
+  assert_eq "False" "$(prefs_value 'd["vivaldi"]["features"]["mail"]')" "apply repairs debloat drift"
+
+  python3 - "$STATE/vslim/state.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d.pop("debloat_options", None)
+json.dump(d, open(p, "w"))
+PY
+  run_vslim status >/dev/null 2>&1 || fail "status must accept a 1.0.4 state without debloat_options"
 }
 
 run_test() {

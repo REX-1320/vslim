@@ -26,6 +26,23 @@ param(
     [switch]$PurgeVpn,
     [switch]$MainOnly,
     [switch]$KeepVpn,
+    [switch]$KeepDebloat,
+    [switch]$KeepMail,
+    [switch]$KeepCalendar,
+    [switch]$KeepFeeds,
+    [switch]$KeepTranslate,
+    [switch]$KeepBackground,
+    [switch]$KeepPromotions,
+    [switch]$KeepSuggestions,
+    [switch]$KeepPrefetch,
+    [switch]$KeepSwPreload,
+    [switch]$Debloat,
+    [switch]$DisablePip,
+    [switch]$DisableThemeStore,
+    [switch]$DropExtraPanels,
+    [switch]$HighEfficiency,
+    [switch]$HighEfficiencyAggressive,
+    [switch]$BatterySaver,
     [switch]$DryRun,
     [switch]$Json,
     [switch]$SelfTest,
@@ -40,7 +57,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $script:Tool = "vslim"
-$script:ToolVersion = "1.0.4"
+$script:ToolVersion = "1.0.5"
 $script:Schema = 1
 $script:Marker = "VSLIM-MARKER"
 $script:MarkerLine = "<!-- VSLIM-MARKER -->"
@@ -59,6 +76,8 @@ $script:VpnId = "jplgfhpmjnbigmhklmmbgecoobifkmpa"
 $script:VpnDisableUserAction = 1
 $script:VpnDisablePolicy = 65536
 $script:VpnPolicyKey = "vpn_enabled"
+$script:PipExtensionId = "jffbochibkahlbbmanpmndnhmeliecah"
+$script:ThemeStoreExtensionId = "lglfeioladcfajpjdnghbfgohdihdnfl"
 $script:PanelToolbarKeep = @("PanelDownloads", "PanelHistory", "FlexibleSpacer")
 $script:PanelElementsKeep = @(
     "PanelBookmarks",
@@ -76,8 +95,14 @@ $script:KnownRemovePanels = @(
     "PanelFeeds",
     "PanelContacts",
     "PanelNotes",
-    "PanelWeb"
+    "PanelWeb",
+    "PanelTranslate",
+    "PanelReadingList",
+    "PanelSession",
+    "PanelWindow"
 )
+$script:ExtraPanels = @("PanelReadingList", "PanelSession", "PanelWindow")
+
 $script:StatusBarHidden = "overlay"
 $script:CssExperiment = "vivaldi-css-mods@1"
 
@@ -302,6 +327,22 @@ function Compare-Version([string]$A, [string]$B) {
     } catch {
         return [string]::CompareOrdinal($A, $B)
     }
+}
+
+function Test-LegacyDebloatSupported([string]$Version) {
+    $match = [regex]::Match($Version, '^(\d+)\.(\d+)')
+    if (-not $match.Success) { return $false }
+    $major = [int]$match.Groups[1].Value
+    $minor = [int]$match.Groups[2].Value
+    return ($major -lt 8 -or ($major -eq 8 -and $minor -le 2))
+}
+
+function Test-PerfDebloatSupported([string]$Version) {
+    $match = [regex]::Match($Version, '^(\d+)\.(\d+)')
+    if (-not $match.Success) { return $true }
+    $major = [int]$match.Groups[1].Value
+    $minor = [int]$match.Groups[2].Value
+    return ($major -gt 8 -or ($major -eq 8 -and $minor -ge 3))
 }
 
 function Get-InstallVersion([string]$Path, [string]$Override) {
@@ -725,6 +766,23 @@ function Test-VpnKeptByState($Ctx) {
     return ($present -eq $true -and $disabled -eq $false -and $removed -ne $true)
 }
 
+function Get-DebloatOptionsFromState($Ctx) {
+    if (-not (Test-Path -LiteralPath $Ctx.StateFile -PathType Leaf)) { return @{} }
+    try { $state = Read-Json $Ctx.StateFile } catch { return @{} }
+    $opts = $state.debloat_options
+    if ($null -eq $opts) { return @{} }
+    $r = @{}
+    foreach ($p in $opts.PSObject.Properties) { $r[$p.Name] = [bool]$p.Value }
+    return $r
+}
+
+function Test-DebloatApplied($HasOpts, $Opts, [string]$Key) {
+    if (-not $HasOpts) { return $false }
+    if ($Opts.ContainsKey("keep_debloat") -and $Opts["keep_debloat"]) { return $false }
+    if (-not $Opts.ContainsKey($Key)) { return $false }
+    return (-not $Opts[$Key])
+}
+
 function Get-LatestBackup($Ctx, [string]$Label) {
     if (-not (Test-Path -LiteralPath $Ctx.BackupsDir -PathType Container)) { return $null }
     $pattern = $Label + "." + $Ctx.Version + ".*.orig"
@@ -988,6 +1046,114 @@ function Invoke-ApplyPrefs($Ctx) {
         [void]$changed.Add("dashboard")
     }
 
+    $keepDebloat = [bool]$Ctx.KeepDebloat
+    $debloat = -not $keepDebloat
+    $dropExtraPanels = [bool]$Ctx.DropExtraPanels -or [bool]$Ctx.Debloat
+    $legacy = Test-LegacyDebloatSupported $Ctx.Version
+    $perf = Test-PerfDebloatSupported $Ctx.Version
+
+    # Tier 1 debloat prefs. Each is written unless the user opted to keep it.
+    if ($debloat -and -not [bool]$Ctx.KeepMail) {
+        $feats = Ensure-Object $v "features"
+        if ((Get-Value $feats "mail") -ne $false) {
+            Set-Value $feats "mail" $false
+            [void]$changed.Add("feature mail")
+        }
+    }
+    if ($debloat -and -not [bool]$Ctx.KeepCalendar) {
+        $feats = Ensure-Object $v "features"
+        if ((Get-Value $feats "calendar") -ne $false) {
+            Set-Value $feats "calendar" $false
+            [void]$changed.Add("feature calendar")
+        }
+    }
+    if ($debloat -and -not [bool]$Ctx.KeepFeeds) {
+        $feats = Ensure-Object $v "features"
+        if ((Get-Value $feats "feeds") -ne $false) {
+            Set-Value $feats "feeds" $false
+            [void]$changed.Add("feature feeds")
+        }
+    }
+    if ($debloat -and -not [bool]$Ctx.KeepTranslate) {
+        $tr = Ensure-Object $v "translate"
+        if ((Get-Value $tr "enabled") -ne $false) {
+            Set-Value $tr "enabled" $false
+            [void]$changed.Add("translate")
+        }
+    }
+    if ($debloat -and $legacy -and -not [bool]$Ctx.KeepBackground) {
+        $bg = Ensure-Object $prefs "background_mode"
+        if ((Get-Value $bg "enabled") -ne $false) {
+            Set-Value $bg "enabled" $false
+            [void]$changed.Add("background mode")
+        }
+    }
+    if ($debloat -and $legacy -and -not [bool]$Ctx.KeepPromotions) {
+        $browser = Ensure-Object $prefs "browser"
+        if ((Get-Value $browser "promotions_enabled") -ne $false) {
+            Set-Value $browser "promotions_enabled" $false
+            [void]$changed.Add("promotions")
+        }
+    }
+    if ($debloat -and -not [bool]$Ctx.KeepSuggestions) {
+        $addrBar = Ensure-Object $v "address_bar"
+        $addrSearch = Ensure-Object $addrBar "search"
+        if ((Get-Value $addrSearch "suggest_enabled") -ne $false) {
+            Set-Value $addrSearch "suggest_enabled" $false
+            [void]$changed.Add("search suggestions")
+        }
+        $search = Ensure-Object $prefs "search"
+        if ((Get-Value $search "suggest_enabled") -ne $false) {
+            Set-Value $search "suggest_enabled" $false
+            [void]$changed.Add("chromium search suggestions")
+        }
+    }
+    if ($debloat -and $legacy -and -not [bool]$Ctx.KeepPrefetch) {
+        $preloading = Ensure-Object $prefs "preloading"
+        if ((Get-Value $preloading "prefetch_with_service_worker_enabled") -ne $false) {
+            Set-Value $preloading "prefetch_with_service_worker_enabled" $false
+            [void]$changed.Add("prefetch")
+        }
+    }
+    if ($debloat -and $legacy -and -not [bool]$Ctx.KeepSwPreload) {
+        $worker = Ensure-Object $prefs "worker"
+        if ((Get-Value $worker "service_worker_auto_preload_enabled") -ne $false) {
+            Set-Value $worker "service_worker_auto_preload_enabled" $false
+            [void]$changed.Add("service worker preload")
+        }
+    }
+
+    # Opt-in Vivaldi 8.3+ performance tuning (Chromium integer enums).
+    $highEfficiency = [bool]$Ctx.HighEfficiency -or [bool]$Ctx.HighEfficiencyAggressive
+    if ($highEfficiency -and -not $perf) {
+        [Console]::Error.WriteLine(
+            "warning: --high-efficiency is only supported on Vivaldi 8.3+; ignored"
+        )
+    } elseif ($highEfficiency) {
+        $tuning = Ensure-Object $prefs "performance_tuning"
+        $mode = Ensure-Object $tuning "high_efficiency_mode"
+        if ((Get-Value $mode "state") -ne 1) {
+            Set-Value $mode "state" 1
+            [void]$changed.Add("high efficiency mode")
+        }
+        if ([bool]$Ctx.HighEfficiencyAggressive -and (Get-Value $mode "aggressiveness") -ne 1) {
+            Set-Value $mode "aggressiveness" 1
+            [void]$changed.Add("high efficiency aggressive")
+        }
+    }
+    if ([bool]$Ctx.BatterySaver -and -not $perf) {
+        [Console]::Error.WriteLine(
+            "warning: --battery-saver is only supported on Vivaldi 8.3+; ignored"
+        )
+    } elseif ([bool]$Ctx.BatterySaver) {
+        $tuning = Ensure-Object $prefs "performance_tuning"
+        $saver = Ensure-Object $tuning "battery_saver_mode"
+        if ((Get-Value $saver "state") -ne 1) {
+            Set-Value $saver "state" 1
+            [void]$changed.Add("battery saver mode")
+        }
+    }
+
     $dropped = New-Object System.Collections.ArrayList
     $unknown = New-Object System.Collections.ArrayList
     $panels = Get-ObjectOrEmpty $v "panels"
@@ -1003,7 +1169,14 @@ function Invoke-ApplyPrefs($Ctx) {
                     Fail "vivaldi.panels.elements contains a non-object entry"
                 }
                 $id = [string](Get-Value $entry "id")
-                if ($script:PanelElementsKeep -contains $id) {
+                $keepPanel = $script:PanelElementsKeep -contains $id
+                if ($keepPanel -and $id -eq "PanelTranslate" -and $debloat -and -not [bool]$Ctx.KeepTranslate) {
+                    $keepPanel = $false
+                }
+                if ($keepPanel -and ($script:ExtraPanels -contains $id) -and $dropExtraPanels) {
+                    $keepPanel = $false
+                }
+                if ($keepPanel) {
                     [void]$kept.Add($entry)
                 } else {
                     [void]$dropped.Add($id)
@@ -1057,6 +1230,26 @@ function Invoke-ApplyPrefs($Ctx) {
             }
         }
     }
+    $disablePip = [bool]$Ctx.DisablePip -or [bool]$Ctx.Debloat
+    $disableThemeStore = [bool]$Ctx.DisableThemeStore -or [bool]$Ctx.Debloat
+
+    $extSettings = Get-ObjectOrEmpty $prefs "extensions"
+    $extSettings = Get-ObjectOrEmpty $extSettings "settings"
+    if ($disablePip -and $null -ne $extSettings) {
+        $pipProp = $extSettings.PSObject.Properties[$script:PipExtensionId]
+        if ($null -ne $pipProp -and $pipProp.Value -is [pscustomobject]) {
+            Set-VpnDisabled $pipProp.Value
+            [void]$changed.Add(($script:PipExtensionId + " disabled"))
+        }
+    }
+    if ($disableThemeStore -and $null -ne $extSettings) {
+        $tsProp = $extSettings.PSObject.Properties[$script:ThemeStoreExtensionId]
+        if ($null -ne $tsProp -and $tsProp.Value -is [pscustomobject]) {
+            Set-VpnDisabled $tsProp.Value
+            [void]$changed.Add(($script:ThemeStoreExtensionId + " disabled"))
+        }
+    }
+
     $extensionDir = Join-Path $Ctx.ProfileDir ("Extensions\" + $script:VpnId)
     if ($Ctx.PurgeVpn -and -not $Ctx.KeepVpn -and (Test-Path -LiteralPath $extensionDir -PathType Container)) {
         if (-not $Ctx.DryRun) {
@@ -1101,6 +1294,25 @@ function Invoke-ApplyPrefs($Ctx) {
         $vpnDisabled = Test-VpnDisabledByPrefs $prefs
     }
 
+    $debloatOptions = [ordered]@{
+        keep_debloat = [bool]$Ctx.KeepDebloat
+        keep_mail = [bool]$Ctx.KeepMail
+        keep_calendar = [bool]$Ctx.KeepCalendar
+        keep_feeds = [bool]$Ctx.KeepFeeds
+        keep_translate = [bool]$Ctx.KeepTranslate
+        keep_background = [bool]$Ctx.KeepBackground
+        keep_promotions = [bool]$Ctx.KeepPromotions
+        keep_suggestions = [bool]$Ctx.KeepSuggestions
+        keep_prefetch = [bool]$Ctx.KeepPrefetch
+        keep_sw_preload = [bool]$Ctx.KeepSwPreload
+        disable_pip = $disablePip
+        disable_theme_store = $disableThemeStore
+        drop_extra_panels = $dropExtraPanels
+        high_efficiency = $highEfficiency
+        high_efficiency_aggressive = [bool]$Ctx.HighEfficiencyAggressive
+        battery_saver = [bool]$Ctx.BatterySaver
+    }
+
     $label = "Preferences." + (Get-SafeLabel $Ctx.ProfileName)
     if ($changed.Count -eq 0) {
         $backup = Get-BackupForChange $Ctx "prefs_backup" $label $Ctx.PrefsPath $looksApplied
@@ -1111,6 +1323,7 @@ function Invoke-ApplyPrefs($Ctx) {
             VpnPresent = $vpnPresent
             VpnDisabled = $vpnDisabled
             VpnRemoved = $vpnRemoved
+            DebloatOptions = $debloatOptions
         }
     }
 
@@ -1136,6 +1349,7 @@ function Invoke-ApplyPrefs($Ctx) {
         VpnPresent = $vpnPresent
         VpnDisabled = $vpnDisabled
         VpnRemoved = $vpnRemoved
+        DebloatOptions = $debloatOptions
     }
 }
 
@@ -1238,6 +1452,7 @@ function Write-State($Ctx, [string]$Action, [string]$MainBackup, $PrefsInfo, $Lo
         vpn_present = $PrefsInfo.VpnPresent
         vpn_disabled = $PrefsInfo.VpnDisabled
         vpn_removed = $PrefsInfo.VpnRemoved
+        debloat_options = $PrefsInfo.DebloatOptions
         telemetry = [ordered]@{
             "user_experience_metrics.reporting_enabled" = $false
             "url_keyed_anonymized_data_collection.enabled" = $false
@@ -1486,6 +1701,84 @@ function Get-Status($Ctx) {
         } else {
             $vpnDisplay = "enabled"
         }
+        $opts = Get-DebloatOptionsFromState $Ctx
+        $hasOpts = ($opts.Count -gt 0)
+        $legacy = Test-LegacyDebloatSupported $Ctx.Version
+        $perf = Test-PerfDebloatSupported $Ctx.Version
+        $debloatOk = $true
+        $debloatDetail = New-Object System.Collections.ArrayList
+
+        $feats = Get-ObjectOrEmpty $v "features"
+        foreach ($feat in @("mail","calendar","feeds")) {
+            $applied = Test-DebloatApplied $hasOpts $opts ("keep_" + $feat)
+            $val = Get-Value $feats $feat
+            [void]$debloatDetail.Add(($feat + "=" + $val))
+            if ($applied -and $val -ne $false) { $debloatOk = $false }
+        }
+        $applied = Test-DebloatApplied $hasOpts $opts "keep_translate"
+        $trVal = Get-Value (Get-ObjectOrEmpty $v "translate") "enabled"
+        [void]$debloatDetail.Add(("translate=" + $trVal))
+        if ($applied -and $trVal -ne $false) { $debloatOk = $false }
+
+        $applied = Test-DebloatApplied $hasOpts $opts "keep_suggestions"
+        $addrSug = Get-Value (Get-ObjectOrEmpty (Get-ObjectOrEmpty $v "address_bar") "search") "suggest_enabled"
+        $topSug = Get-Value (Get-ObjectOrEmpty $prefs "search") "suggest_enabled"
+        [void]$debloatDetail.Add(("suggest=" + $addrSug + "/" + $topSug))
+        if ($applied -and (-not ($addrSug -eq $false -and $topSug -eq $false))) { $debloatOk = $false }
+
+        # 8.2-only legacy prefs (removed in 8.3).
+        $bgVal = Get-Value (Get-ObjectOrEmpty $prefs "background_mode") "enabled"
+        $promoVal = Get-Value (Get-ObjectOrEmpty $prefs "browser") "promotions_enabled"
+        $prefVal = Get-Value (Get-ObjectOrEmpty $prefs "preloading") "prefetch_with_service_worker_enabled"
+        $swVal = Get-Value (Get-ObjectOrEmpty $prefs "worker") "service_worker_auto_preload_enabled"
+        if ($legacy) {
+            foreach ($item in @(
+                @("keep_background", "bg", $bgVal),
+                @("keep_promotions", "promos", $promoVal),
+                @("keep_prefetch", "prefetch", $prefVal),
+                @("keep_sw_preload", "swpreload", $swVal)
+            )) {
+                $applied = Test-DebloatApplied $hasOpts $opts $item[0]
+                [void]$debloatDetail.Add(($item[1] + "=" + $item[2]))
+                if ($applied -and $item[2] -ne $false) { $debloatOk = $false }
+            }
+        } else {
+            [void]$debloatDetail.Add("bg=n/a promos=n/a prefetch=n/a swpreload=n/a")
+        }
+
+        # Opt-in 8.3+ performance tuning.
+        $tuning = Get-ObjectOrEmpty $prefs "performance_tuning"
+        $heMode = Get-ObjectOrEmpty $tuning "high_efficiency_mode"
+        $heState = Get-Value $heMode "state"
+        $heAggr = Get-Value $heMode "aggressiveness"
+        $bsState = Get-Value (Get-ObjectOrEmpty $tuning "battery_saver_mode") "state"
+        $optHighEff = ($hasOpts -and $opts.ContainsKey("high_efficiency") -and $opts["high_efficiency"])
+        $optHighEffAggr = ($hasOpts -and $opts.ContainsKey("high_efficiency_aggressive") -and $opts["high_efficiency_aggressive"])
+        $optBatterySaver = ($hasOpts -and $opts.ContainsKey("battery_saver") -and $opts["battery_saver"])
+        if ($optHighEff -and $perf) {
+            if ($heState -ne 1) { $debloatOk = $false }
+            if ($optHighEffAggr -and $heAggr -ne 1) { $debloatOk = $false }
+        }
+        if ($optBatterySaver -and $perf -and $bsState -ne 1) { $debloatOk = $false }
+        if ($optHighEff) { [void]$debloatDetail.Add("higheff=" + $heState + "/" + $heAggr) }
+        if ($optBatterySaver) { [void]$debloatDetail.Add("batterysaver=" + $bsState) }
+
+        $extSettings2 = Get-ObjectOrEmpty (Get-ObjectOrEmpty $prefs "extensions") "settings"
+        $pipEntry = Get-ObjectOrEmpty $extSettings2 $script:PipExtensionId
+        $tsEntry = Get-ObjectOrEmpty $extSettings2 $script:ThemeStoreExtensionId
+        $pipDisabled = $false
+        if ($null -ne $pipEntry -and $pipEntry -is [pscustomobject]) { $pipDisabled = Test-VpnDisabled $pipEntry }
+        $tsDisabled = $false
+        if ($null -ne $tsEntry -and $tsEntry -is [pscustomobject]) { $tsDisabled = Test-VpnDisabled $tsEntry }
+        if ($hasOpts -and $opts.ContainsKey("disable_pip") -and $opts["disable_pip"]) {
+            if (-not ($null -eq $pipEntry -or $pipDisabled)) { $debloatOk = $false }
+        }
+        if ($hasOpts -and $opts.ContainsKey("disable_theme_store") -and $opts["disable_theme_store"]) {
+            if (-not ($null -eq $tsEntry -or $tsDisabled)) { $debloatOk = $false }
+        }
+        [void]$debloatDetail.Add(("pip=" + ($(if ($pipDisabled) { "disabled" } elseif ($null -ne $pipEntry) { "present" } else { "absent" }))))
+        [void]$debloatDetail.Add(("themestore=" + ($(if ($tsDisabled) { "disabled" } elseif ($null -ne $tsEntry) { "present" } else { "absent" }))))
+
         $result["prefs"] = [ordered]@{
             toolbar = $toolbar
             status_bar = $statusBar
@@ -1496,6 +1789,22 @@ function Get-Status($Ctx) {
             vpn_disabled = $vpnDisabled
             vpn_policy_disabled = $vpnPolicy
             vpn_reasons = @($vpnReasons)
+            debloat = [ordered]@{
+                mail = (Get-Value $feats "mail")
+                calendar = (Get-Value $feats "calendar")
+                feeds = (Get-Value $feats "feeds")
+                translate = $trVal
+                background = $bgVal
+                promotions = $promoVal
+                suggest = $addrSug
+                prefetch = $prefVal
+                sw_preload = $swVal
+                high_efficiency = $heState
+                high_efficiency_aggressiveness = $heAggr
+                battery_saver = $bsState
+                pip_disabled = $pipDisabled
+                theme_store_disabled = $tsDisabled
+            }
         }
         $prefsOk = (
             (Test-ArrayEqual $toolbar $script:PanelToolbarKeep) -and
@@ -1503,7 +1812,8 @@ function Get-Status($Ctx) {
             ($dashboard -eq $false) -and
             ([string]$cssPref -eq $Ctx.CssDir) -and
             (@($dropped).Count -eq 0) -and
-            (-not $vpnPresent -or $vpnDisabled -or $vpnKept)
+            (-not $vpnPresent -or $vpnDisabled -or $vpnKept) -and
+            $debloatOk
         )
         if ($prefsOk) {
             Add-Check $checks "prefs" "pass" (
@@ -1522,6 +1832,7 @@ function Get-Status($Ctx) {
                 " vpn=" + $vpnDisplay
             ) "run apply"
         }
+        Add-Check $checks "debloat" ($(if ($debloatOk) { "pass" } else { "fail" })) ($debloatDetail -join " ") "run apply"
     } catch {
         Add-Check $checks "prefs" "fail" $_.Exception.Message "run apply"
     }
@@ -1679,6 +1990,12 @@ function Invoke-SelfTest {
     "settings": {
       "jplgfhpmjnbigmhklmmbgecoobifkmpa": {
         "state": 1
+      },
+      "jffbochibkahlbbmanpmndnhmeliecah": {
+        "disable_reasons": []
+      },
+      "lglfeioladcfajpjdnghbfgohdihdnfl": {
+        "path": "lglfeioladcfajpjdnghbfgohdihdnfl/1.0"
       }
     }
   },
@@ -1697,7 +2014,11 @@ function Invoke-SelfTest {
         {"id": "PanelBookmarks"},
         {"id": "PanelMail"},
         {"id": "WEBPANEL_abc"},
-        {"id": "PanelDownloads"}
+        {"id": "PanelDownloads"},
+        {"id": "PanelTranslate"},
+        {"id": "PanelReadingList"},
+        {"id": "PanelSession"},
+        {"id": "PanelWindow"}
       ]
     },
     "status_bar": {
@@ -1756,7 +2077,27 @@ function Invoke-SelfTest {
             PurgeVpn = $false
             Purge = $false
             MainOnly = $false
+            KeepDebloat = $false
+            KeepMail = $false
+            KeepCalendar = $false
+            KeepFeeds = $false
+            KeepTranslate = $false
+            KeepBackground = $false
+            KeepPromotions = $false
+            KeepSuggestions = $false
+            KeepPrefetch = $false
+            KeepSwPreload = $false
+            Debloat = $false
+            DisablePip = $false
+            DisableThemeStore = $false
+            DropExtraPanels = $false
+            HighEfficiency = $false
+            HighEfficiencyAggressive = $false
+            BatterySaver = $false
         }
+
+        Assert-SelfTest ((Test-LegacyDebloatSupported "8.2.4133.47") -and -not (Test-LegacyDebloatSupported "8.3.4191.59")) "legacy debloat version gate"
+        Assert-SelfTest ((Test-PerfDebloatSupported "8.3.4191.59") -and -not (Test-PerfDebloatSupported "8.2.4133.47")) "perf debloat version gate"
 
         $mainHash = Get-Sha256 $ctx.MainPath
         $prefsHash = Get-Sha256 $ctx.PrefsPath
@@ -1773,6 +2114,25 @@ function Invoke-SelfTest {
         Assert-SelfTest (Test-Path -LiteralPath (Join-Path $ctx.CssDir "hide-decoration.css") -PathType Leaf) "css copied"
         $status = Get-Status $ctx
         Assert-SelfTest ([bool]$status["ok"]) "status healthy"
+        $prefsApplied = Read-Json $ctx.PrefsPath
+        $vApplied = Get-ObjectOrEmpty $prefsApplied "vivaldi"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $vApplied "features") "mail") -eq $false) "debloat mail"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $vApplied "features") "calendar") -eq $false) "debloat calendar"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $vApplied "features") "feeds") -eq $false) "debloat feeds"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $vApplied "translate") "enabled") -eq $false) "debloat translate"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $prefsApplied "background_mode") "enabled") -eq $false) "8.2 background debloat"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $prefsApplied "browser") "promotions_enabled") -eq $false) "8.2 promotions debloat"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $prefsApplied "search") "suggest_enabled") -eq $false) "chromium search suggestions debloat"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $prefsApplied "preloading") "prefetch_with_service_worker_enabled") -eq $false) "8.2 prefetch debloat"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $prefsApplied "worker") "service_worker_auto_preload_enabled") -eq $false) "8.2 service worker preload debloat"
+
+        # An older state file without debloat_options must not fail status.
+        $stateOld = Read-Json $ctx.StateFile
+        $stateOld.PSObject.Properties.Remove("debloat_options")
+        Write-Json $ctx.StateFile $stateOld
+        $statusOld = Get-Status $ctx
+        Assert-SelfTest ([bool]$statusOld["ok"]) "status accepts a state without debloat_options"
+        $null = Invoke-Apply $ctx
 
         $prefsAppliedHash = Get-Sha256 $ctx.PrefsPath
         $null = Invoke-Apply $ctx
@@ -1841,6 +2201,36 @@ function Invoke-SelfTest {
         Assert-SelfTest ((Get-Sha256 $ctx.PrefsPath) -eq $prefsHash) "prefs restored"
         Assert-SelfTest ((Get-Sha256 $ctx.LocalStatePath) -eq $localHash) "local state restored"
 
+        # 8.3: legacy prefs skipped; opt-in performance tuning and Tier 2 debloat.
+        Remove-Item -LiteralPath $ctx.StateDir -Recurse -Force
+        $ctx.Version = "8.3.4191.59"
+        $ctx.Debloat = $true
+        $ctx.HighEfficiency = $true
+        $ctx.HighEfficiencyAggressive = $true
+        $ctx.BatterySaver = $true
+        $null = Invoke-Apply $ctx
+        $prefs83 = Read-Json $ctx.PrefsPath
+        $v83 = Get-ObjectOrEmpty $prefs83 "vivaldi"
+        $tuning83 = Get-ObjectOrEmpty $prefs83 "performance_tuning"
+        Assert-SelfTest ($null -eq (Get-ObjectOrEmpty $prefs83 "background_mode")) "8.3 skips legacy background pref"
+        Assert-SelfTest ($null -eq (Get-ObjectOrEmpty $prefs83 "browser")) "8.3 skips legacy promotions pref"
+        Assert-SelfTest ($null -eq (Get-ObjectOrEmpty $prefs83 "preloading")) "8.3 skips legacy prefetch pref"
+        Assert-SelfTest ($null -eq (Get-ObjectOrEmpty $prefs83 "worker")) "8.3 skips legacy service worker pref"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $tuning83 "high_efficiency_mode") "state") -eq 1) "8.3 high efficiency state"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $tuning83 "high_efficiency_mode") "aggressiveness") -eq 1) "8.3 high efficiency aggressive"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $tuning83 "battery_saver_mode") "state") -eq 1) "8.3 battery saver state"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $v83 "features") "mail") -eq $false) "8.3 mail debloat"
+        $ext83 = Get-ObjectOrEmpty (Get-ObjectOrEmpty $prefs83 "extensions") "settings"
+        Assert-SelfTest (Test-VpnDisabled (Get-ObjectOrEmpty $ext83 $script:PipExtensionId)) "8.3 PiP disabled"
+        Assert-SelfTest (Test-VpnDisabled (Get-ObjectOrEmpty $ext83 $script:ThemeStoreExtensionId)) "8.3 Theme Store disabled"
+        $status83 = Get-Status $ctx
+        Assert-SelfTest ([bool]$status83["ok"]) "8.3 status healthy"
+        Assert-SelfTest (([int]$status83["prefs"]["debloat"]["high_efficiency"]) -eq 1) "8.3 status reports high efficiency"
+        $null = Invoke-Revert $ctx
+        Assert-SelfTest ((Get-Sha256 $ctx.MainPath) -eq $mainHash) "8.3 main restored"
+        Assert-SelfTest ((Get-Sha256 $ctx.PrefsPath) -eq $prefsHash) "8.3 prefs restored"
+        Assert-SelfTest ((Get-Sha256 $ctx.LocalStatePath) -eq $localHash) "8.3 local state restored"
+
         Remove-Item -LiteralPath $ctx.StateDir -Recurse -Force
         $ctx.DryRun = $true
         $before = Get-Sha256 $ctx.MainPath
@@ -1864,6 +2254,15 @@ vslim - portable Vivaldi slimmer and telemetry switch
 Usage:
   vslim.cmd apply   [--profile NAME] [--dry-run] [--migrate-legacy]
                     [--keep-vpn | --purge-vpn]
+                    [--keep-debloat]
+                    [--keep-mail] [--keep-calendar] [--keep-feeds]
+                    [--keep-translate] [--keep-background]
+                    [--keep-promotions] [--keep-suggestions]
+                    [--keep-prefetch] [--keep-sw-preload]
+                    [--debloat] [--disable-pip] [--disable-theme-store]
+                    [--drop-extra-panels]
+                    [--high-efficiency] [--high-efficiency-aggressive]
+                    [--battery-saver]
   vslim.cmd revert  [--profile NAME] [--main-only] [--purge]
   vslim.cmd status  [--profile NAME] [--json]
   vslim.cmd doctor  [--profile NAME] [--json]
@@ -1879,6 +2278,24 @@ Options:
   --migrate-legacy    apply only: rewrite a legacy VPE marker
   --keep-vpn          apply only: leave the Proton VPN extension enabled
   --purge-vpn         apply only: delete the Proton VPN extension files
+  --keep-debloat      keep all Tier 1 debloat prefs (mail, calendar, feeds,
+                      translate, suggestions, background, promotions, prefetch)
+  --keep-mail         keep the Mail feature enabled
+  --keep-calendar     keep the Calendar feature enabled
+  --keep-feeds        keep the Feeds feature enabled
+  --keep-translate    keep Translate enabled and its panel
+  --keep-background   keep background mode (Vivaldi 8.2)
+  --keep-promotions   keep browser promotions (Vivaldi 8.2)
+  --keep-suggestions  keep search suggestions
+  --keep-prefetch     keep service-worker prefetch (Vivaldi 8.2)
+  --keep-sw-preload   keep service-worker preload (Vivaldi 8.2)
+  --debloat           Tier 2: disable PiP, Theme Store, and drop extra panels
+  --disable-pip       disable the Picture-in-Picture extension
+  --disable-theme-store disable the Theme Store extension
+  --drop-extra-panels drop Reading List, Session, and Window panels
+  --high-efficiency   enable Chromium Memory Saver (Vivaldi 8.3+)
+  --high-efficiency-aggressive also discard aggressively (Vivaldi 8.3+)
+  --battery-saver     enable battery saver mode (Vivaldi 8.3+)
   --main-only         revert only: restore main.html, leave preferences
   --purge             revert only: remove CSS, legacy rex-mods, and state
   --json              status/doctor: machine-readable output
@@ -1887,8 +2304,10 @@ Options:
   --version           print the tool version
 
 Safe mode: UMA, UKM, and crash reporting are disabled; Proton VPN is
-disabled (not deleted unless --purge-vpn). Vivaldi's own user-counting ping
-is left enabled because it shares update.vivaldi.com with the updater.
+disabled (not deleted unless --purge-vpn). Tier 1 debloat prefs are on by
+default (opt out with --keep-* or --keep-debloat). Vivaldi's own
+user-counting ping is left enabled because it shares update.vivaldi.com
+with the updater.
 
 Close Vivaldi before apply or revert. An install under Program Files needs
 an elevated prompt.
@@ -1919,6 +2338,9 @@ try {
     if ($Command -ne "apply" -and ($PurgeVpn -or $KeepVpn -or $MigrateLegacy)) {
         Fail "--purge-vpn, --keep-vpn, and --migrate-legacy only apply to the apply command"
     }
+    if ($Command -ne "apply" -and ($KeepDebloat -or $KeepMail -or $KeepCalendar -or $KeepFeeds -or $KeepTranslate -or $KeepBackground -or $KeepPromotions -or $KeepSuggestions -or $KeepPrefetch -or $KeepSwPreload -or $Debloat -or $DisablePip -or $DisableThemeStore -or $DropExtraPanels -or $HighEfficiency -or $HighEfficiencyAggressive -or $BatterySaver)) {
+        Fail "debloat flags only apply to the apply command"
+    }
     if ($Command -ne "revert" -and ($Purge -or $MainOnly)) {
         Fail "--purge and --main-only only apply to the revert command"
     }
@@ -1931,6 +2353,23 @@ try {
     $ctx = New-Context $install $profileInfo $StateDir $CssDir
     $ctx.MigrateLegacy = [bool]$MigrateLegacy
     $ctx.KeepVpn = [bool]$KeepVpn
+    $ctx.KeepDebloat = [bool]$KeepDebloat
+    $ctx.KeepMail = [bool]$KeepMail
+    $ctx.KeepCalendar = [bool]$KeepCalendar
+    $ctx.KeepFeeds = [bool]$KeepFeeds
+    $ctx.KeepTranslate = [bool]$KeepTranslate
+    $ctx.KeepBackground = [bool]$KeepBackground
+    $ctx.KeepPromotions = [bool]$KeepPromotions
+    $ctx.KeepSuggestions = [bool]$KeepSuggestions
+    $ctx.KeepPrefetch = [bool]$KeepPrefetch
+    $ctx.KeepSwPreload = [bool]$KeepSwPreload
+    $ctx.Debloat = [bool]$Debloat
+    $ctx.DisablePip = [bool]$DisablePip
+    $ctx.DisableThemeStore = [bool]$DisableThemeStore
+    $ctx.DropExtraPanels = [bool]$DropExtraPanels
+    $ctx.HighEfficiency = [bool]$HighEfficiency
+    $ctx.HighEfficiencyAggressive = [bool]$HighEfficiencyAggressive
+    $ctx.BatterySaver = [bool]$BatterySaver
     $ctx.PurgeVpn = [bool]$PurgeVpn
     $ctx.Purge = [bool]$Purge
     $ctx.MainOnly = [bool]$MainOnly

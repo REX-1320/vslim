@@ -36,12 +36,29 @@ Linux:
 Windows (elevated if Vivaldi is under `Program Files`):
 
 ```bat
-vslim.cmd status
-vslim.cmd apply
-vslim.cmd status
+.\vslim.cmd status
+.\vslim.cmd apply
+.\vslim.cmd status
 ```
 
 `apply` is idempotent, so running it when nothing changed is harmless.
+
+## Version-aware debloat preferences
+
+The debloat preference set is selected from the detected Vivaldi version:
+
+- Vivaldi 8.2 and older receive the full Tier 1 set, including
+  `background_mode.enabled`, `browser.promotions_enabled`,
+  `preloading.prefetch_with_service_worker_enabled`, and
+  `worker.service_worker_auto_preload_enabled`.
+- Vivaldi 8.3 removed those four keys. On 8.3+ `vslim` only writes the shared
+  Tier 1 keys and reports the legacy four as `n/a` in `status`.
+- The opt-in 8.3+ performance flags (`--high-efficiency`,
+  `--high-efficiency-aggressive`, `--battery-saver`) are ignored with a warning
+  on 8.2.
+
+Because `state.json` records `debloat_options`, re-running `apply` after an
+update refreshes the recorded options and version along with the patch.
 
 ## Backups across versions
 

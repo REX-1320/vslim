@@ -10,7 +10,7 @@ background service, and no network access.
 ./vslim.sh revert     # put everything back
 ```
 
-Windows uses `vslim.cmd` with the same commands.
+Windows uses `.\vslim.cmd` with the same commands.
 
 > Not affiliated with Vivaldi Technologies or Proton. `vslim` only edits files
 > that are already on your machine and never uploads anything.
@@ -19,9 +19,10 @@ Windows uses `vslim.cmd` with the same commands.
 
 Vivaldi ships a lot of surface area: mail, calendar, feeds, notes, a dashboard,
 a status bar, and a bundled VPN extension that re-enables itself. `vslim` turns
-those off through Vivaldi's own preferences, adds one CSS rule for the
-active-tab shadow, and leaves a single HTML comment in `main.html` so no extra
-JavaScript loads at startup.
+those off through Vivaldi's own preferences, offers optional debloat tiers and
+Vivaldi 8.3+ performance tuning, adds one CSS rule for the active-tab shadow,
+and leaves a single HTML comment in `main.html` so no extra JavaScript loads at
+startup.
 
 The result is the same browser with fewer moving parts — not a fork, not a
 repack, and nothing to keep running in the background.
@@ -31,7 +32,11 @@ repack, and nothing to keep running in the background.
 | Area | Change | Mechanism |
 | --- | --- | --- |
 | Panel bar | Downloads, History, spacer only | native preference |
-| Panel registry | Mail, Contacts, Calendar, Tasks, Feeds, Notes, Web panels removed | native preference |
+| Panel registry | Mail, Contacts, Calendar, Tasks, Feeds, Notes, Web panels removed; Translate panel removed when Translate is disabled | native preference |
+| Optional features (Tier 1) | Mail, Calendar, Feeds, and Translate disabled; search suggestions off | native preference, on by default with `--keep-*` opt-outs |
+| Vivaldi 8.2 extras (Tier 1) | background mode, promotions, service-worker prefetch/preload disabled | native preference; skipped on Vivaldi 8.3+ |
+| Tier 2 extras (opt-in) | Picture-in-Picture and Theme Store extensions disabled; Reading List, Session, Window panels dropped | `--debloat` or individual flags |
+| Performance tuning (opt-in, 8.3+) | Memory Saver, optional aggressive discarding, battery saver | `--high-efficiency`, `--high-efficiency-aggressive`, `--battery-saver` |
 | Status bar | hidden | native preference |
 | Dashboard | disabled | native preference |
 | Proton VPN | extension disabled (files kept) | native preferences (`vivaldi.policy.vpn_enabled=false` + `disable_reasons`) |
@@ -43,6 +48,26 @@ repack, and nothing to keep running in the background.
 Vivaldi's own user-counting ping is **left enabled** in this (safe) mode because
 it shares `update.vivaldi.com` with the updater; blocking it breaks updates. See
 [TELEMETRY.md](TELEMETRY.md) for the exact keys and the reasoning.
+
+### Debloat selection
+
+Tier 1 is on by default and reversible. Opt out of individual preferences with
+`--keep-mail`, `--keep-calendar`, `--keep-feeds`, `--keep-translate`,
+`--keep-background`, `--keep-promotions`, `--keep-suggestions`,
+`--keep-prefetch`, or `--keep-sw-preload`, or opt out of all of them with
+`--keep-debloat`.
+
+Tier 2 is opt-in: `--debloat` disables the Picture-in-Picture and Theme Store
+extensions and drops the Reading List, Session, and Window panels. Use
+`--disable-pip`, `--disable-theme-store`, or `--drop-extra-panels` to pick just
+one part.
+
+Vivaldi 8.3+ adds opt-in `--high-efficiency`, `--high-efficiency-aggressive`,
+and `--battery-saver` flags. Vivaldi 8.3 removed four preferences that 8.2
+reads (`background_mode.enabled`, `browser.promotions_enabled`,
+`preloading.prefetch_with_service_worker_enabled`,
+`worker.service_worker_auto_preload_enabled`), so `vslim` writes them only on
+8.2 and older and `status` reports them as `n/a` on 8.3+.
 
 ### What it does not do
 
@@ -88,10 +113,10 @@ Linux:
 Windows (Command Prompt or PowerShell):
 
 ```bat
-vslim.cmd status
-vslim.cmd apply --dry-run
-vslim.cmd apply
-vslim.cmd status
+.\vslim.cmd status
+.\vslim.cmd apply --dry-run
+.\vslim.cmd apply
+.\vslim.cmd status
 ```
 
 `apply` is idempotent. Running it again after a partial change repairs only
@@ -107,15 +132,15 @@ result: applied and healthy
 
 ```
 vslim.sh  apply   [--profile NAME] [--dry-run] [--migrate-legacy]
-                  [--keep-vpn | --purge-vpn]
+                  [--keep-vpn | --purge-vpn] [debloat options]
 vslim.sh  revert  [--profile NAME] [--main-only] [--purge]
 vslim.sh  status  [--profile NAME] [--json]
 vslim.sh  doctor  [--profile NAME] [--json]
 
-vslim.cmd apply   ... same flags ...
-vslim.cmd revert  ...
-vslim.cmd status  ...
-vslim.cmd doctor  ...
+.\vslim.cmd apply   ... same flags ...
+.\vslim.cmd revert  ...
+.\vslim.cmd status  ...
+.\vslim.cmd doctor  ...
 ```
 
 | Flag | Meaning |
@@ -130,6 +155,16 @@ vslim.cmd doctor  ...
 | `--migrate-legacy` | rewrite an old `VPE-MARKER` to the comment-only marker |
 | `--keep-vpn` | leave Proton VPN enabled; undoes a previous vslim disable |
 | `--purge-vpn` | delete the Proton VPN extension files and turn the policy switch off (irreversible) |
+| `--keep-debloat` | keep all Tier 1 debloat prefs |
+| `--keep-mail` / `--keep-calendar` / `--keep-feeds` | keep that feature enabled |
+| `--keep-translate` | keep Translate enabled and its panel |
+| `--keep-background` / `--keep-promotions` / `--keep-prefetch` / `--keep-sw-preload` | keep the matching Vivaldi 8.2 pref |
+| `--keep-suggestions` | keep search suggestions |
+| `--debloat` | Tier 2 bundle: PiP/Theme Store disabled, extra panels dropped |
+| `--disable-pip` / `--disable-theme-store` | disable the Picture-in-Picture / Theme Store extension |
+| `--drop-extra-panels` | drop Reading List, Session, and Window panels |
+| `--high-efficiency` / `--high-efficiency-aggressive` | enable Memory Saver, optionally aggressive (Vivaldi 8.3+) |
+| `--battery-saver` | enable battery saver mode (Vivaldi 8.3+) |
 | `--main-only` | `revert` only `main.html`, leave preferences applied |
 | `--purge` | `revert` then delete CSS, legacy `rex-mods`, and state/backups |
 | `--json` | `status`/`doctor`: machine-readable output |
@@ -143,7 +178,8 @@ error or cannot check.
 
 `Default` is used unless `--profile` names another profile directory. Each
 profile has its own state file (`state.json` for Default, `state.<name>.json`
-for others) and its own `Preferences` backup.
+for others) and its own `Preferences` backup. The state file records the
+`debloat_options` from the last `apply` so `status` verifies what was requested.
 
 `Local State` is shared by every Vivaldi profile. Its backup is recorded once in
 `shared.json`. If you revert one profile while another is still slimmed, `vslim`
@@ -210,7 +246,7 @@ repair is a deliberate, manual step. See [UPDATES.md](UPDATES.md).
 ./vslim.sh revert --purge    # also remove CSS, legacy mods, and state
 ```
 
-Windows uses `vslim.cmd revert` with the same flags. Restore `main.html` first
+Windows uses `.\vslim.cmd revert` with the same flags. Restore `main.html` first
 if a future Vivaldi build no longer matches the patch gate; do not copy an old
 `main.html` over a new install.
 
@@ -237,7 +273,7 @@ install:
 ```
 
 It is also run by GitHub Actions on every push. Windows changes should pass
-`vslim.cmd --self-test` on a real Windows machine. See
+`.\vslim.cmd --self-test` on a real Windows machine. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation

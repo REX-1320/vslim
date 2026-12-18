@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.5] — 2026-12-18
+
+### Added
+
+- Default-on Tier 1 debloat preferences: Mail, Calendar, Feeds, Translate, and
+  search suggestions disabled; `PanelTranslate` dropped when Translate is off.
+  Opt out per item with `--keep-mail`, `--keep-calendar`, `--keep-feeds`,
+  `--keep-translate`, `--keep-suggestions`, or all Tier 1 prefs with
+  `--keep-debloat`.
+- Vivaldi 8.2-only Tier 1 preferences for background mode, browser promotions,
+  service-worker prefetch, and service-worker preload, with matching `--keep-*`
+  flags.
+- Opt-in Tier 2 debloat: `--debloat` bundles `--disable-pip`,
+  `--disable-theme-store`, and `--drop-extra-panels`. PiP and Theme Store
+  entries get `disable_reasons: [1]` while preserving existing reasons; Reading
+  List, Session, and Window panels can be dropped.
+- Opt-in Vivaldi 8.3+ performance flags: `--high-efficiency`,
+  `--high-efficiency-aggressive`, and `--battery-saver`. They warn and are
+  ignored on 8.2.
+- `state.json` records `debloat_options`; `status`/`doctor` gained a `debloat`
+  check and accept older state files without that block.
+
+### Changed
+
+- Preferences are version-aware: Vivaldi 8.3 removed four prefs that 8.2 reads,
+  so `vslim` writes them only on 8.2 and older, skips them on 8.3+, and reports
+  them as `n/a` in `status`.
+- Windows docs and examples use `.\vslim.cmd`; the PowerShell engine mirrors
+  all new flags and has expanded `--self-test` coverage for 8.2/8.3.
+- Linux fixture suite expanded from 28 to 35 tests.
+
 ## [1.0.4] — 2026-10-31
 
 ### Fixed

@@ -17,7 +17,7 @@ Thanks for taking a look. This project is intentionally small: two engines
   machine:
 
   ```bat
-  vslim.cmd --self-test
+  .\vslim.cmd --self-test
   ```
 
 - Keep both engines in sync. A behaviour change in `lib/vslim.py` usually needs

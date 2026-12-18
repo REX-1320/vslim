@@ -34,6 +34,41 @@ switch off; that is irreversible unless you restore a backup. `--keep-vpn`
 leaves both keys alone, and undoes a previous vslim disable so the VPN works
 again.
 
+## Debloat preferences (not telemetry)
+
+These are UI and performance preference changes, separate from telemetry
+reporting. They do not upload or collect anything.
+
+Tier 1 is written by default and can be disabled with `--keep-debloat` or the
+matching `--keep-*` flag:
+
+| Scope | `Preferences` keys | Value |
+| --- | --- | --- |
+| All versions | `vivaldi.features.mail`, `.calendar`, `.feeds` | `false` |
+| All versions | `vivaldi.translate.enabled` (and `PanelTranslate` removed) | `false` |
+| All versions | `vivaldi.address_bar.search.suggest_enabled`, `search.suggest_enabled` | `false` |
+| Vivaldi 8.2 only | `background_mode.enabled`, `browser.promotions_enabled`, `preloading.prefetch_with_service_worker_enabled`, `worker.service_worker_auto_preload_enabled` | `false` |
+
+The four 8.2 keys were removed in Vivaldi 8.3. `vslim` skips them on 8.3+ and
+`status` reports `bg=n/a promos=n/a prefetch=n/a swpreload=n/a`.
+
+Tier 2 is opt-in via `--debloat` or individually:
+
+| Flag | Pref | Value |
+| --- | --- | --- |
+| `--disable-pip` | `extensions.settings.jffbochibkahlbbmanpmndnhmeliecah.disable_reasons` | add `1` (`DISABLE_USER_ACTION`) |
+| `--disable-theme-store` | `extensions.settings.lglfeioladcfajpjdnghbfgohdihdnfl.disable_reasons` | add `1` |
+| `--drop-extra-panels` | `vivaldi.panels.elements` | remove Reading List, Session, Window panels |
+
+Vivaldi 8.3+ opt-in performance flags:
+
+- `--high-efficiency` → `performance_tuning.high_efficiency_mode.state = 1`
+- `--high-efficiency-aggressive` → also `...high_efficiency_mode.aggressiveness = 1`
+- `--battery-saver` → `performance_tuning.battery_saver_mode.state = 1`
+
+`status` verifies the options recorded in `state.json` under `debloat_options`.
+State files from older `vslim` versions without that block are accepted.
+
 ## Still enabled in safe mode
 
 Vivaldi sends a periodic user-counting ping to:
@@ -98,8 +133,8 @@ modified.
 Windows:
 
 ```bat
-vslim.cmd status
-vslim.cmd status --json
+.\vslim.cmd status
+.\vslim.cmd status --json
 ```
 
 A healthy result reports `UMA=False UKM=False crash=False`, the CSS experiment
