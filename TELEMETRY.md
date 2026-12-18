@@ -62,14 +62,48 @@ Tier 2 is opt-in via `--debloat` or individually:
 | `--disable-theme-store` | `extensions.settings.lglfeioladcfajpjdnghbfgohdihdnfl.disable_reasons` | add `1` |
 | `--drop-extra-panels` | `vivaldi.panels.elements` | remove Reading List, Session, Window panels |
 
-Vivaldi 8.3+ opt-in performance flags:
+Both PiP and Theme Store are Chromium component extensions (`location: 5`).
+Vivaldi clears user-disable reasons from component extensions on each launch,
+so these two disables last until the next Vivaldi launch; no supported Vivaldi
+setting or policy persists them. `status`/`doctor` report a re-enabled entry as
+`pip=best-effort (component; Vivaldi re-enables on launch)` or
+`themestore=best-effort (component; Vivaldi re-enables on launch)` and do not
+fail.
 
-- `--high-efficiency` → `performance_tuning.high_efficiency_mode.state = 1`
-- `--high-efficiency-aggressive` → also `...high_efficiency_mode.aggressiveness = 1`
+Vivaldi 8.3+ opt-in performance flags are written to `Local State` (the
+`chromium_local` group in `prefs_definitions.json`), not `Preferences`:
+
+- `--high-efficiency` → `performance_tuning.high_efficiency_mode.state = 2`,
+  `.aggressiveness = 1` (Balanced Savings)
+- `--high-efficiency-aggressive` → `performance_tuning.high_efficiency_mode.state = 2`,
+  `.aggressiveness = 2` (Maximum Savings)
 - `--battery-saver` → `performance_tuning.battery_saver_mode.state = 1`
+  (Turn On at 20% Battery or Lower)
+
+The complete integer mappings from Vivaldi 8.3's bundled UI are:
+
+| Tuning control | Vivaldi option | Stored value |
+| --- | --- | --- |
+| Memory Saver | Never Save Memory | `high_efficiency_mode.state = 0` |
+| Memory Saver | Minimum Savings | `state = 2`, `aggressiveness = 0` |
+| Memory Saver | Balanced Savings (`--high-efficiency`) | `state = 2`, `aggressiveness = 1` |
+| Memory Saver | Maximum Savings (`--high-efficiency-aggressive`) | `state = 2`, `aggressiveness = 2` |
+| Energy Saver | Never Save Energy | `battery_saver_mode.state = 0` |
+| Energy Saver | Turn On at 20% Battery or Lower (`--battery-saver`) | `battery_saver_mode.state = 1` |
+| Energy Saver | Turn On When Running on Battery | `battery_saver_mode.state = 2` |
+| Energy Saver | Always Save Energy | `battery_saver_mode.state = 3` |
+
+`vslim` does not change `time_before_discard_in_minutes` or other tuning
+fields. Versions 1.0.5 and earlier wrote `performance_tuning` to `Preferences`,
+where Vivaldi 8.3 ignores it. `vslim` 1.0.6 leaves any such stale
+`Preferences` keys untouched; `status` checks only `Local State`. These flags
+are ignored with a warning on Vivaldi 8.2.
 
 `status` verifies the options recorded in `state.json` under `debloat_options`.
-State files from older `vslim` versions without that block are accepted.
+A recorded `--disable-pip` / `--disable-theme-store` request whose component
+extension is enabled again is reported as best-effort rather than drift (see
+above). State files from older `vslim` versions without that block are
+accepted.
 
 ## Still enabled in safe mode
 

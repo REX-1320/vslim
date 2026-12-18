@@ -637,6 +637,26 @@ test_malformed_prefs_aborts_before_write() {
   assert_no_file "$STATE/vslim/state.json"
 }
 
+test_malformed_local_state_tuning_aborts_before_write() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  printf '8.3.4191.59\n' > "$INSTALL/version"
+  python3 - "$CONFIG/vivaldi/Local State" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["performance_tuning"] = {"high_efficiency_mode": "not-an-object"}
+json.dump(d, open(p, "w"))
+PY
+  local main_before out
+  main_before="$(sha "$INSTALL/main.html")"
+  if out="$(run_vslim apply --high-efficiency 2>&1)"; then
+    fail "apply must refuse malformed Local State performance_tuning"
+  fi
+  assert_contains "$out" "performance_tuning.high_efficiency_mode" "malformed Local State tuning"
+  assert_eq "$main_before" "$(sha "$INSTALL/main.html")" "main unchanged"
+  assert_no_file "$STATE/vslim/state.json"
+}
+
 test_corrupt_backup_blocks_revert() {
   new_fixture "$TESTTMP/$FUNCNAME"
   run_vslim apply >/dev/null 2>&1
@@ -764,6 +784,104 @@ PY
   run_vslim status >/dev/null 2>&1 || fail "status must pass after individual tier 2 flags"
 }
 
+test_debloat_component_best_effort() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  python3 - "$PROFILE/Preferences" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+s = d["extensions"]["settings"]
+s["jffbochibkahlbbmanpmndnhmeliecah"] = {"disable_reasons": []}
+s["lglfeioladcfajpjdnghbfgohdihdnfl"] = {"path": "lglfeioladcfajpjdnghbfgohdihdnfl/1.0"}
+json.dump(d, open(p, "w"))
+PY
+  run_vslim apply --debloat >/dev/null 2>&1
+  local out
+  out="$(run_vslim status 2>&1)"
+  assert_contains "$out" "[OK] debloat:" "tier2 status healthy after apply"
+  assert_contains "$out" "pip=disabled" "PiP disabled after apply"
+  assert_contains "$out" "themestore=disabled" "Theme Store disabled after apply"
+
+  # Simulate Vivaldi clearing user-disable reasons for component extensions
+  # on the next launch (ClearInapplicableDisableReasonsForComponentExtension).
+  python3 - "$PROFILE/Preferences" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+s = d["extensions"]["settings"]
+s["jffbochibkahlbbmanpmndnhmeliecah"]["disable_reasons"] = []
+s["lglfeioladcfajpjdnghbfgohdihdnfl"]["disable_reasons"] = []
+json.dump(d, open(p, "w"))
+PY
+  out="$(run_vslim status 2>&1)" || fail "status must pass when Vivaldi re-enables component extensions"
+  assert_contains "$out" "[OK] debloat:" "re-enabled components are best-effort"
+  assert_contains "$out" "pip=best-effort (component; Vivaldi re-enables on launch)" "PiP reported best-effort"
+  assert_contains "$out" "themestore=best-effort (component; Vivaldi re-enables on launch)" "Theme Store reported best-effort"
+  run_vslim status --json > "$TESTTMP/$FUNCNAME.json" || fail "status --json must pass with best-effort components"
+  assert_eq "True" "$(json "$TESTTMP/$FUNCNAME.json" 'd["ok"]')" "status --json ok with best-effort components"
+  assert_eq "False" "$(json "$TESTTMP/$FUNCNAME.json" 'd["prefs"]["debloat"]["pip_disabled"]')" "JSON keeps accurate PiP state"
+  assert_eq "False" "$(json "$TESTTMP/$FUNCNAME.json" 'd["prefs"]["debloat"]["theme_store_disabled"]')" "JSON keeps accurate Theme Store state"
+
+  # Real drift in another debloat pref still fails.
+  python3 - "$PROFILE/Preferences" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["vivaldi"]["features"]["mail"] = True
+json.dump(d, open(p, "w"))
+PY
+  if out="$(run_vslim status 2>&1)"; then
+    fail "status must still fail on real debloat drift with re-enabled components"
+  fi
+  assert_contains "$out" "mail=True" "real drift still shown"
+}
+
+test_debloat_component_pip_reporting() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  python3 - "$PROFILE/Preferences" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+s = d["extensions"]["settings"]
+s["jffbochibkahlbbmanpmndnhmeliecah"] = {"disable_reasons": []}
+s["lglfeioladcfajpjdnghbfgohdihdnfl"] = {"disable_reasons": []}
+json.dump(d, open(p, "w"))
+PY
+  run_vslim apply --keep-debloat --disable-theme-store >/dev/null 2>&1
+  local out
+  out="$(run_vslim status 2>&1)"
+  assert_contains "$out" "[OK] debloat:" "theme-store-only status healthy"
+  assert_contains "$out" "pip=present" "unrequested PiP reported present"
+  assert_contains "$out" "themestore=disabled" "Theme Store disabled after apply"
+
+  python3 - "$PROFILE/Preferences" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+s = d["extensions"]["settings"]
+s["jffbochibkahlbbmanpmndnhmeliecah"]["disable_reasons"] = []
+s["lglfeioladcfajpjdnghbfgohdihdnfl"]["disable_reasons"] = []
+json.dump(d, open(p, "w"))
+PY
+  out="$(run_vslim status 2>&1)" || fail "status must pass after Theme Store re-enable"
+  assert_contains "$out" "pip=present" "PiP stays accurate, not best-effort"
+  assert_contains "$out" "themestore=best-effort (component; Vivaldi re-enables on launch)" "Theme Store reported best-effort"
+
+  run_vslim apply --keep-debloat --disable-pip >/dev/null 2>&1
+  python3 - "$PROFILE/Preferences" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+s = d["extensions"]["settings"]
+s["jffbochibkahlbbmanpmndnhmeliecah"]["disable_reasons"] = []
+json.dump(d, open(p, "w"))
+PY
+  out="$(run_vslim status 2>&1)" || fail "status must pass after PiP re-enable"
+  assert_contains "$out" "[OK] debloat:" "PiP best-effort healthy"
+  assert_contains "$out" "pip=best-effort (component; Vivaldi re-enables on launch)" "PiP reported best-effort"
+  assert_contains "$out" "themestore=present" "unrequested Theme Store reported present"
+}
+
 test_debloat_version_aware_83() {
   new_fixture "$TESTTMP/$FUNCNAME"
   printf '8.3.4191.59\n' > "$INSTALL/version"
@@ -781,11 +899,12 @@ test_debloat_version_aware_83() {
   assert_contains "$out" "bg=n/a" "8.3 legacy prefs shown as n/a"
 
   run_vslim apply --high-efficiency-aggressive --battery-saver >/dev/null 2>&1
-  assert_eq "1" "$(prefs_value 'd["performance_tuning"]["high_efficiency_mode"]["state"]')" "high efficiency state"
-  assert_eq "1" "$(prefs_value 'd["performance_tuning"]["high_efficiency_mode"]["aggressiveness"]')" "high efficiency aggressive"
-  assert_eq "1" "$(prefs_value 'd["performance_tuning"]["battery_saver_mode"]["state"]')" "battery saver state"
+  assert_eq "None" "$(prefs_value 'd.get("performance_tuning")')" "8.3 tuning not written to Preferences"
+  assert_eq "2" "$(local_value 'd["performance_tuning"]["high_efficiency_mode"]["state"]')" "high efficiency state"
+  assert_eq "2" "$(local_value 'd["performance_tuning"]["high_efficiency_mode"]["aggressiveness"]')" "high efficiency aggressive"
+  assert_eq "1" "$(local_value 'd["performance_tuning"]["battery_saver_mode"]["state"]')" "battery saver state"
   out="$(run_vslim status 2>&1)"
-  assert_contains "$out" "higheff=1/1" "status reports high efficiency"
+  assert_contains "$out" "higheff=2/2" "status reports high efficiency"
   assert_contains "$out" "batterysaver=1" "status reports battery saver"
 }
 
@@ -793,10 +912,104 @@ test_debloat_perf_requires_83() {
   new_fixture "$TESTTMP/$FUNCNAME"
   local out
   out="$(run_vslim apply --high-efficiency --battery-saver 2>&1)"
-  assert_contains "$out" "only supported on Vivaldi 8.3+" "8.2 perf warning"
+  assert_contains "$out" "warning: --high-efficiency is only supported on Vivaldi 8.3+" "8.2 perf warning"
+  assert_contains "$out" "warning: --battery-saver is only supported on Vivaldi 8.3+" "8.2 battery saver warning"
   assert_eq "None" "$(prefs_value 'd.get("performance_tuning")')" "8.2 ignores perf prefs"
+  assert_eq "None" "$(local_value 'd.get("performance_tuning")')" "8.2 ignores Local State perf flags"
   assert_eq "False" "$(prefs_value 'd["background_mode"]["enabled"]')" "8.2 legacy prefs still applied"
   run_vslim status >/dev/null 2>&1 || fail "status must pass after ignored perf flags"
+}
+
+test_debloat_perf_status_reads_local_state_83() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  printf '8.3.4191.59\n' > "$INSTALL/version"
+  run_vslim apply --high-efficiency --battery-saver >/dev/null 2>&1
+  assert_eq "2" "$(local_value 'd["performance_tuning"]["high_efficiency_mode"]["state"]')" "balanced state"
+  assert_eq "1" "$(local_value 'd["performance_tuning"]["high_efficiency_mode"]["aggressiveness"]')" "balanced aggressiveness"
+  assert_eq "1" "$(local_value 'd["performance_tuning"]["battery_saver_mode"]["state"]')" "battery saver state"
+  local out
+  out="$(run_vslim status 2>&1)"
+  assert_contains "$out" "[OK] debloat:" "status passes with Local State tuning"
+  assert_contains "$out" "higheff=2/1" "status reports balanced high efficiency"
+
+  # Simulate a stale 1.0.5 Preferences copy while Local State has no tuning.
+  python3 - "$PROFILE/Preferences" "$CONFIG/vivaldi/Local State" <<'PY'
+import json, sys
+prefs_path, local_path = sys.argv[1], sys.argv[2]
+prefs = json.load(open(prefs_path))
+prefs["performance_tuning"] = {
+    "high_efficiency_mode": {"state": 1, "aggressiveness": 1},
+    "battery_saver_mode": {"state": 1},
+}
+json.dump(prefs, open(prefs_path, "w"))
+local = json.load(open(local_path))
+local.pop("performance_tuning", None)
+json.dump(local, open(local_path, "w"))
+PY
+  if out="$(run_vslim status 2>&1)"; then
+    fail "status must fail when tuning only exists in Preferences"
+  fi
+  assert_contains "$out" "higheff=None/None" "missing Local State tuning shown"
+  assert_contains "$out" "batterysaver=None" "missing Local State battery saver shown"
+
+  run_vslim apply --high-efficiency --battery-saver >/dev/null 2>&1
+  assert_eq "2" "$(local_value 'd["performance_tuning"]["high_efficiency_mode"]["state"]')" "repaired Local State state"
+  assert_eq "1" "$(local_value 'd["performance_tuning"]["high_efficiency_mode"]["aggressiveness"]')" "repaired Local State aggressiveness"
+  assert_eq "1" "$(local_value 'd["performance_tuning"]["battery_saver_mode"]["state"]')" "repaired Local State battery saver"
+  assert_eq "1" "$(prefs_value 'd["performance_tuning"]["high_efficiency_mode"]["state"]')" "stale Preferences copy untouched"
+  assert_eq "1" "$(prefs_value 'd["performance_tuning"]["high_efficiency_mode"]["aggressiveness"]')" "stale Preferences aggressiveness untouched"
+  run_vslim status >/dev/null 2>&1 || fail "status must pass after Local State tuning repair"
+}
+
+test_debloat_perf_leaves_pip_untouched_83() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  printf '8.3.4191.59\n' > "$INSTALL/version"
+  python3 - "$PROFILE/Preferences" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["extensions"]["settings"]["jffbochibkahlbbmanpmndnhmeliecah"] = {"disable_reasons": [4]}
+json.dump(d, open(p, "w"))
+PY
+  run_vslim apply --high-efficiency-aggressive --battery-saver >/dev/null 2>&1
+  assert_eq "[4]" "$(prefs_value 'd["extensions"]["settings"]["jffbochibkahlbbmanpmndnhmeliecah"]["disable_reasons"]')" "PiP disable_reasons untouched by perf flags"
+  assert_eq "None" "$(prefs_value 'd["extensions"]["settings"]["jffbochibkahlbbmanpmndnhmeliecah"].get("state")')" "PiP state untouched"
+  assert_eq "None" "$(prefs_value 'd["extensions"]["settings"].get("lglfeioladcfajpjdnghbfgohdihdnfl")')" "Theme Store not touched by perf flags"
+  local out
+  out="$(run_vslim status 2>&1)"
+  assert_contains "$out" "pip=present" "PiP reported present"
+  assert_contains "$out" "[OK] debloat:" "status passes with untouched PiP"
+}
+
+test_debloat_perf_revert_restores_local_state_83() {
+  new_fixture "$TESTTMP/$FUNCNAME"
+  printf '8.3.4191.59\n' > "$INSTALL/version"
+  python3 - "$CONFIG/vivaldi/Local State" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["performance_tuning"] = {
+    "high_efficiency_mode": {
+        "state": 0,
+        "aggressiveness": 0,
+        "time_before_discard_in_minutes": 5,
+    },
+    "battery_saver_mode": {"state": 3},
+}
+json.dump(d, open(p, "w"))
+PY
+  local local_before
+  local_before="$(sha "$CONFIG/vivaldi/Local State")"
+  run_vslim apply --high-efficiency-aggressive --battery-saver >/dev/null 2>&1
+  assert_eq "2" "$(local_value 'd["performance_tuning"]["high_efficiency_mode"]["state"]')" "applied state"
+  assert_eq "2" "$(local_value 'd["performance_tuning"]["high_efficiency_mode"]["aggressiveness"]')" "applied aggressiveness"
+  assert_eq "5" "$(local_value 'd["performance_tuning"]["high_efficiency_mode"]["time_before_discard_in_minutes"]')" "unmanaged tuning field preserved"
+  assert_eq "1" "$(local_value 'd["performance_tuning"]["battery_saver_mode"]["state"]')" "applied battery saver"
+  local backup
+  backup="$(json "$STATE/vslim/shared.json" 'd["local_state_backup"]')"
+  assert_eq "0" "$(json "$backup" 'd["performance_tuning"]["high_efficiency_mode"]["state"]')" "shared backup holds original tuning"
+  run_vslim revert >/dev/null 2>&1
+  assert_eq "$local_before" "$(sha "$CONFIG/vivaldi/Local State")" "Local State restored after tuning apply"
 }
 
 test_debloat_drift_repair_and_old_state() {

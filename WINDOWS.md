@@ -42,7 +42,8 @@ Run the built-in fixture test at any time:
 
 It creates a temporary fake install and profile, applies, repairs, reverts, and
 checks a dry run, including Tier 1/Tier 2 debloat prefs, version-aware 8.2/8.3
-behavior, and the opt-in 8.3 performance flags. It prints `SELFTEST OK` and
+behavior, and the opt-in 8.3 performance flags in `Local State` (including
+stale `Preferences` copies and status readback). It prints `SELFTEST OK` and
 removes the temporary folder. It does not touch your real Vivaldi install or
 profile.
 
@@ -138,9 +139,13 @@ Override with `--state-dir` and `--css-dir`.
   `--keep-debloat` opt-outs as Linux. On Vivaldi 8.3+ the four removed legacy
   prefs are skipped and `status` shows them as `n/a`.
 - Tier 2 opt-in flags (`--debloat`, `--disable-pip`, `--disable-theme-store`,
-  `--drop-extra-panels`) and 8.3+ performance flags (`--high-efficiency`,
-  `--high-efficiency-aggressive`, `--battery-saver`) behave the same as on
-  Linux; performance flags are ignored with a warning on 8.2.
+  `--drop-extra-panels`) match Linux, including the best-effort PiP/Theme Store
+  component-extension disables (they last until the next Vivaldi launch) and
+  the `status`/`doctor` best-effort reporting when Vivaldi re-enables them.
+  The 8.3+ performance flags (`--high-efficiency`,
+  `--high-efficiency-aggressive`, `--battery-saver`) write `Local State` and are
+  ignored with a warning on 8.2. Stale `Preferences` tuning keys from 1.0.5 are
+  left untouched.
 - Proton VPN extension `jplgfhpmjnbigmhklmmbgecoobifkmpa` disabled via
   `vivaldi.policy.vpn_enabled=false` plus `disable_reasons` (`1` = user action,
   `65536` = blocked by policy), not deleted unless `--purge-vpn`.

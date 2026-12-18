@@ -15,7 +15,7 @@ Linux:
   four legacy 8.2-only prefs are written only on Vivaldi 8.2 and older; and
   `disable_reasons` for the PiP/Theme Store entries only when Tier 2 is opted
   into; no extension files are removed by those flags)
-- the shared `Local State`
+- the shared `Local State` (telemetry; 8.3+ performance tuning when opted in)
 - only with `--purge-vpn`: the Proton VPN extension folder
 - only with `--purge`: removes the CSS copy, legacy `rex-mods`, and the state
   directory
@@ -29,7 +29,7 @@ Windows:
   four legacy 8.2-only prefs are written only on Vivaldi 8.2 and older; and
   `disable_reasons` for the PiP/Theme Store entries only when Tier 2 is opted
   into; no extension files are removed by those flags)
-- the shared `Local State`
+- the shared `Local State` (telemetry; 8.3+ performance tuning when opted in)
 - only with `--purge-vpn` / `--purge`: the same deletions as Linux
 
 It never modifies `window.html`, profile databases, history, cookies, or any
@@ -40,7 +40,8 @@ file outside that list.
 - **Closed-browser rule.** `apply` and `revert` refuse while Vivaldi is
   running, because Vivaldi rewrites `Preferences` and `Local State` on exit.
 - **Preflight.** Both JSON files are parsed and type-checked before the first
-  write. Malformed JSON aborts with no changes.
+  write, including the `Local State` `performance_tuning` objects. Malformed
+  JSON or wrong types abort with no changes.
 - **Patch gate.** `main.html` must contain exactly two `<script>` tags and
   exactly one `<script src="bundle.js"></script>` line. The tool refuses
   anything else.

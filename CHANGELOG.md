@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.6] — 2026-12-18
+
+### Fixed
+
+- Vivaldi 8.3+ performance tuning is now written to `Local State` (Vivaldi's
+  `chromium_local` preference group) instead of `Preferences`, where Vivaldi
+  ignored it. `--high-efficiency` sets Memory Saver Balanced Savings
+  (`high_efficiency_mode.state=2`, `aggressiveness=1`),
+  `--high-efficiency-aggressive` sets Maximum Savings (`2/2`), and
+  `--battery-saver` sets Energy Saver at 20% battery or lower
+  (`battery_saver_mode.state=1`). `status`/`doctor` and `revert` follow
+  `Local State`; stale `Preferences` keys written by 1.0.5 are left untouched.
+- `status`/`doctor` no longer report drift when Vivaldi re-enables a component
+  extension (Theme Store, Picture-in-Picture) that was requested disabled; it
+  is reported as best-effort. Chromium clears user-disable reasons from
+  component extensions on every launch, and no supported Vivaldi setting or
+  policy can persist the disable.
+- The Windows engine (`vslim.ps1`) matches both fixes.
+
+### Changed
+
+- Bumped the tool version to 1.0.6.
+- Updated `README.md`, `TELEMETRY.md`, `WINDOWS.md`, `UPDATES.md`, and
+  `SECURITY.md`, plus the Linux fixture suite (41 tests) and PowerShell
+  self-test.
+
 ## [1.0.5] — 2026-12-18
 
 ### Added

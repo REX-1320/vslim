@@ -63,8 +63,8 @@ The debloat preference set is selected from the detected Vivaldi version:
 - Vivaldi 8.3 removed those four keys. On 8.3+ `vslim` only writes the shared
   Tier 1 keys and reports the legacy four as `n/a` in `status`.
 - The opt-in 8.3+ performance flags (`--high-efficiency`,
-  `--high-efficiency-aggressive`, `--battery-saver`) are ignored with a warning
-  on 8.2.
+  `--high-efficiency-aggressive`, `--battery-saver`) write `Local State`; they
+  are ignored with a warning on 8.2.
 
 Because `state.json` records `debloat_options`, re-running `apply` after an
 update refreshes the recorded options and version along with the patch.

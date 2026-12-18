@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 TOOL = "vslim"
-TOOL_VERSION = "1.0.5"
+TOOL_VERSION = "1.0.6"
 SCHEMA = 1
 
 MARKER = "VSLIM-MARKER"
@@ -94,6 +94,19 @@ VERSION_RE = re.compile(r"\d+\.\d+\.\d+\.\d+")
 # the legacy debloat set for 8.2, and use the 8.3+ set on newer builds.
 LEGACY_DEBLOAT_LAST = (8, 2)
 PERF_DEBLOAT_FIRST = (8, 3)
+
+# Vivaldi 8.3 performance_tuning.* lives in Local State (prefs_definitions
+# "chromium_local" group), not Preferences. Values from the bundled bundle.js:
+#   Memory Saver (high_efficiency_mode):
+#     Never = state 0; Minimum = state 2/aggressiveness 0;
+#     Balanced = state 2/aggressiveness 1; Maximum = state 2/aggressiveness 2.
+#   Energy Saver (battery_saver_mode.state):
+#     Never = 0; Turn On at 20% = 1; On Battery = 2; Always Save Energy = 3.
+MEMORY_SAVER_STATE_ON = 2
+MEMORY_SAVER_MINIMUM = 0
+MEMORY_SAVER_BALANCED = 1
+MEMORY_SAVER_MAXIMUM = 2
+BATTERY_SAVER_STATE = 1
 
 
 def version_number(version: str) -> tuple[int, int] | None:
@@ -835,9 +848,6 @@ def apply_prefs(
     disable_pip: bool = False,
     disable_theme_store: bool = False,
     drop_extra_panels: bool = False,
-    high_efficiency: bool = False,
-    high_efficiency_aggressive: bool = False,
-    battery_saver: bool = False,
 ) -> dict[str, Any]:
     prefs = read_json(profile.prefs, "Preferences")
     label = f"Preferences.{safe_profile_label(profile.name)}"
@@ -863,7 +873,6 @@ def apply_prefs(
     # Tier 1 debloat prefs. Each is written unless the user opted to keep it.
     debloat = not keep_debloat
     legacy = legacy_debloat_supported(install.version)
-    perf = perf_debloat_supported(install.version)
     if debloat and not keep_mail:
         feats = get_dict(v, "features", "vivaldi.features")
         if feats.get("mail") is not False:
@@ -916,33 +925,6 @@ def apply_prefs(
         if worker.get("service_worker_auto_preload_enabled") is not False:
             worker["service_worker_auto_preload_enabled"] = False
             changed.append("service worker preload")
-
-    # Opt-in Vivaldi 8.3+ performance tuning (Chromium integer enums).
-    if (high_efficiency or high_efficiency_aggressive) and not perf:
-        print(
-            "warning: --high-efficiency is only supported on Vivaldi 8.3+; ignored",
-            file=sys.stderr,
-        )
-    elif high_efficiency or high_efficiency_aggressive:
-        tuning = get_dict(prefs, "performance_tuning", "performance_tuning")
-        mode = get_dict(tuning, "high_efficiency_mode", "performance_tuning.high_efficiency_mode")
-        if mode.get("state") != 1:
-            mode["state"] = 1
-            changed.append("high efficiency mode")
-        if high_efficiency_aggressive and mode.get("aggressiveness") != 1:
-            mode["aggressiveness"] = 1
-            changed.append("high efficiency aggressive")
-    if battery_saver and not perf:
-        print(
-            "warning: --battery-saver is only supported on Vivaldi 8.3+; ignored",
-            file=sys.stderr,
-        )
-    elif battery_saver:
-        tuning = get_dict(prefs, "performance_tuning", "performance_tuning")
-        saver = get_dict(tuning, "battery_saver_mode", "performance_tuning.battery_saver_mode")
-        if saver.get("state") != 1:
-            saver["state"] = 1
-            changed.append("battery saver mode")
 
     dropped: list[str] = []
     unknown: list[str] = []
@@ -1109,6 +1091,9 @@ def apply_local_state(
     install: Install,
     paths: StatePaths,
     dry_run: bool,
+    high_efficiency: bool = False,
+    high_efficiency_aggressive: bool = False,
+    battery_saver: bool = False,
 ) -> dict[str, Any]:
     local_state = profile.user_data / "Local State"
     state = read_json(local_state, "Local State")
@@ -1143,6 +1128,48 @@ def apply_local_state(
         labs.append(CSS_MODS_EXPERIMENT)
         changed.append("css experiment")
 
+    # Opt-in Vivaldi 8.3+ performance tuning (Local State, Chromium integer
+    # enums). Older Preferences copies from vslim 1.0.5 are intentionally left
+    # untouched: Vivaldi ignores them.
+    perf = perf_debloat_supported(install.version)
+    he_enabled = high_efficiency or high_efficiency_aggressive
+    if he_enabled and not perf:
+        print(
+            "warning: --high-efficiency is only supported on Vivaldi 8.3+; ignored",
+            file=sys.stderr,
+        )
+    elif he_enabled:
+        tuning = get_dict(state, "performance_tuning", "Local State performance_tuning")
+        mode = get_dict(
+            tuning,
+            "high_efficiency_mode",
+            "Local State performance_tuning.high_efficiency_mode",
+        )
+        if mode.get("state") != MEMORY_SAVER_STATE_ON:
+            mode["state"] = MEMORY_SAVER_STATE_ON
+            changed.append("high efficiency mode")
+        target_aggr = (
+            MEMORY_SAVER_MAXIMUM if high_efficiency_aggressive else MEMORY_SAVER_BALANCED
+        )
+        if mode.get("aggressiveness") != target_aggr:
+            mode["aggressiveness"] = target_aggr
+            changed.append("high efficiency aggressiveness")
+    if battery_saver and not perf:
+        print(
+            "warning: --battery-saver is only supported on Vivaldi 8.3+; ignored",
+            file=sys.stderr,
+        )
+    elif battery_saver:
+        tuning = get_dict(state, "performance_tuning", "Local State performance_tuning")
+        saver = get_dict(
+            tuning,
+            "battery_saver_mode",
+            "Local State performance_tuning.battery_saver_mode",
+        )
+        if saver.get("state") != BATTERY_SAVER_STATE:
+            saver["state"] = BATTERY_SAVER_STATE
+            changed.append("battery saver mode")
+
     stats = v.get("stats") if isinstance(v.get("stats"), dict) else {}
     stats_info = {
         "present": bool(stats),
@@ -1172,6 +1199,21 @@ def apply_local_state(
             raise VslimError("post-write verification failed: crash consent not disabled")
         if CSS_MODS_EXPERIMENT not in check.get("browser", {}).get("enabled_labs_experiments", []):
             raise VslimError("post-write verification failed: CSS labs experiment not enabled")
+        check_tuning = obj(check.get("performance_tuning"))
+        if he_enabled and perf:
+            check_mode = obj(check_tuning.get("high_efficiency_mode"))
+            target_aggr = (
+                MEMORY_SAVER_MAXIMUM if high_efficiency_aggressive else MEMORY_SAVER_BALANCED
+            )
+            if check_mode.get("state") != MEMORY_SAVER_STATE_ON:
+                raise VslimError("post-write verification failed: high efficiency state not set")
+            if check_mode.get("aggressiveness") != target_aggr:
+                raise VslimError(
+                    "post-write verification failed: high efficiency aggressiveness not set"
+                )
+        if battery_saver and perf:
+            if obj(check_tuning.get("battery_saver_mode")).get("state") != BATTERY_SAVER_STATE:
+                raise VslimError("post-write verification failed: battery saver state not set")
 
     return {
         "backup": str(backup) if backup else None,
@@ -1263,10 +1305,21 @@ def preflight(profile: Profile) -> None:
             )
 
     local_state = read_json(profile.user_data / "Local State", "Local State")
-    for key in ("user_experience_metrics", "url_keyed_anonymized_data_collection", "vivaldi", "browser"):
+    for key in (
+        "user_experience_metrics",
+        "url_keyed_anonymized_data_collection",
+        "vivaldi",
+        "browser",
+        "performance_tuning",
+    ):
         value = local_state.get(key)
         if value is not None and not isinstance(value, dict):
             raise VslimError(f'"{key}" in Local State is not a JSON object')
+    tuning = obj(local_state.get("performance_tuning"))
+    for key in ("high_efficiency_mode", "battery_saver_mode"):
+        value = tuning.get(key)
+        if value is not None and not isinstance(value, dict):
+            raise VslimError(f'"performance_tuning.{key}" in Local State is not a JSON object')
     labs = obj(local_state.get("browser")).get("enabled_labs_experiments")
     if labs is not None and not isinstance(labs, list):
         raise VslimError('"browser.enabled_labs_experiments" is not a list')
@@ -1318,11 +1371,19 @@ def apply_command(args: argparse.Namespace) -> int:
             disable_pip=disable_pip,
             disable_theme_store=disable_theme_store,
             drop_extra_panels=drop_extra_panels,
-            high_efficiency=bool(getattr(args, "high_efficiency", False) or getattr(args, "high_efficiency_aggressive", False)),
+        )
+        local_state_info = apply_local_state(
+            profile,
+            install,
+            paths,
+            args.dry_run,
+            high_efficiency=bool(
+                getattr(args, "high_efficiency", False)
+                or getattr(args, "high_efficiency_aggressive", False)
+            ),
             high_efficiency_aggressive=bool(getattr(args, "high_efficiency_aggressive", False)),
             battery_saver=bool(getattr(args, "battery_saver", False)),
         )
-        local_state_info = apply_local_state(profile, install, paths, args.dry_run)
         prefs_info["debloat_options"] = {
             "keep_debloat": bool(args.keep_debloat),
             "keep_mail": bool(args.keep_mail),
@@ -1701,20 +1762,25 @@ def status_checks(
         else:
             debloat_detail_parts.append("bg=n/a promos=n/a prefetch=n/a swpreload=n/a")
 
-        # Opt-in 8.3+ performance tuning.
-        tuning = obj(prefs.get("performance_tuning"))
+        # Opt-in 8.3+ performance tuning lives in Local State (the 1.0.5
+        # Preferences copy is ignored by Vivaldi).
+        local_for_tuning = read_json(profile.user_data / "Local State", "Local State")
+        tuning = obj(local_for_tuning.get("performance_tuning"))
         he_mode = obj(tuning.get("high_efficiency_mode"))
         he_state = he_mode.get("state")
         he_aggr = he_mode.get("aggressiveness")
         bs_state = obj(tuning.get("battery_saver_mode")).get("state")
-        if opts.get("high_efficiency") and perf:
-            if he_state != 1:
+        opt_high_eff = opts.get("high_efficiency") or opts.get("high_efficiency_aggressive")
+        opt_high_eff_aggr = opts.get("high_efficiency_aggressive")
+        if opt_high_eff and perf:
+            expected_aggr = (
+                MEMORY_SAVER_MAXIMUM if opt_high_eff_aggr else MEMORY_SAVER_BALANCED
+            )
+            if he_state != MEMORY_SAVER_STATE_ON or he_aggr != expected_aggr:
                 debloat_ok = False
-            if opts.get("high_efficiency_aggressive") and he_aggr != 1:
-                debloat_ok = False
-        if opts.get("battery_saver") and perf and bs_state != 1:
+        if opts.get("battery_saver") and perf and bs_state != BATTERY_SAVER_STATE:
             debloat_ok = False
-        if opts.get("high_efficiency"):
+        if opt_high_eff:
             debloat_detail_parts.append(f"higheff={he_state}/{he_aggr}")
         if opts.get("battery_saver"):
             debloat_detail_parts.append(f"batterysaver={bs_state}")
@@ -1724,14 +1790,31 @@ def status_checks(
         ts_entry = ext_settings.get(THEME_STORE_EXTENSION_ID)
         pip_disabled = isinstance(pip_entry, dict) and vpn_is_disabled(pip_entry)
         ts_disabled = isinstance(ts_entry, dict) and vpn_is_disabled(ts_entry)
-        if opts.get("disable_pip"):
-            if not (pip_entry is None or pip_disabled):
-                debloat_ok = False
-        if opts.get("disable_theme_store"):
-            if not (ts_entry is None or ts_disabled):
-                debloat_ok = False
-        debloat_detail_parts.append("pip=" + ("disabled" if pip_disabled else ("present" if pip_entry is not None else "absent")))
-        debloat_detail_parts.append("themestore=" + ("disabled" if ts_disabled else ("present" if ts_entry is not None else "absent")))
+        # PiP and Theme Store are Chromium component extensions. Vivaldi clears
+        # user-disable reasons from component extensions on each launch, so a
+        # recorded --disable-pip / --disable-theme-store request is best-effort
+        # and must not fail status when the extension is enabled again.
+        best_effort = "best-effort (component; Vivaldi re-enables on launch)"
+        pip_requested = bool(opts.get("disable_pip"))
+        ts_requested = bool(opts.get("disable_theme_store"))
+        if pip_entry is None:
+            pip_state = "absent"
+        elif pip_disabled:
+            pip_state = "disabled"
+        elif pip_requested:
+            pip_state = best_effort
+        else:
+            pip_state = "present"
+        if ts_entry is None:
+            ts_state = "absent"
+        elif ts_disabled:
+            ts_state = "disabled"
+        elif ts_requested:
+            ts_state = best_effort
+        else:
+            ts_state = "present"
+        debloat_detail_parts.append("pip=" + pip_state)
+        debloat_detail_parts.append("themestore=" + ts_state)
 
         result["prefs"] = {
             "toolbar": toolbar,
@@ -1923,13 +2006,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--keep-suggestions", action="store_true", help="keep search suggestions enabled")
     parser.add_argument("--keep-prefetch", action="store_true", help="keep prefetch with service worker enabled")
     parser.add_argument("--keep-sw-preload", action="store_true", help="keep service worker auto-preload enabled")
-    parser.add_argument("--debloat", action="store_true", help="opt into Tier 2 debloat (PiP, Theme Store, extra panels)")
-    parser.add_argument("--disable-pip", action="store_true", help="disable the Picture-in-Picture component extension")
-    parser.add_argument("--disable-theme-store", action="store_true", help="disable the Theme Store component extension")
+    parser.add_argument("--debloat", action="store_true", help="opt into Tier 2 debloat (PiP and Theme Store until the next Vivaldi launch, extra panels)")
+    parser.add_argument("--disable-pip", action="store_true", help="disable the Picture-in-Picture component extension until the next Vivaldi launch (best-effort; Vivaldi re-enables component extensions on launch)")
+    parser.add_argument("--disable-theme-store", action="store_true", help="disable the Theme Store component extension until the next Vivaldi launch (best-effort; Vivaldi re-enables component extensions on launch)")
     parser.add_argument("--drop-extra-panels", action="store_true", help="drop ReadingList/Session/Window panels")
-    parser.add_argument("--high-efficiency", action="store_true", help="enable Chromium high-efficiency (Memory Saver) mode (Vivaldi 8.3+)")
-    parser.add_argument("--high-efficiency-aggressive", action="store_true", help="enable high-efficiency mode with aggressive discarding")
-    parser.add_argument("--battery-saver", action="store_true", help="enable battery saver mode (Vivaldi 8.3+)")
+    parser.add_argument("--high-efficiency", action="store_true", help="enable Memory Saver Balanced Savings in Local State (Vivaldi 8.3+)")
+    parser.add_argument("--high-efficiency-aggressive", action="store_true", help="enable Memory Saver Maximum Savings (implies --high-efficiency; 8.3+)")
+    parser.add_argument("--battery-saver", action="store_true", help="enable Energy Saver at 20%% battery or lower in Local State (Vivaldi 8.3+)")
     parser.add_argument("--dry-run", action="store_true", help="check and print the plan without writing")
     parser.add_argument("--json", action="store_true", help="machine-readable status/doctor")
     parser.add_argument("--version", action="store_true", help="print the tool version")

@@ -35,8 +35,8 @@ repack, and nothing to keep running in the background.
 | Panel registry | Mail, Contacts, Calendar, Tasks, Feeds, Notes, Web panels removed; Translate panel removed when Translate is disabled | native preference |
 | Optional features (Tier 1) | Mail, Calendar, Feeds, and Translate disabled; search suggestions off | native preference, on by default with `--keep-*` opt-outs |
 | Vivaldi 8.2 extras (Tier 1) | background mode, promotions, service-worker prefetch/preload disabled | native preference; skipped on Vivaldi 8.3+ |
-| Tier 2 extras (opt-in) | Picture-in-Picture and Theme Store extensions disabled; Reading List, Session, Window panels dropped | `--debloat` or individual flags |
-| Performance tuning (opt-in, 8.3+) | Memory Saver, optional aggressive discarding, battery saver | `--high-efficiency`, `--high-efficiency-aggressive`, `--battery-saver` |
+| Tier 2 extras (opt-in) | Picture-in-Picture and Theme Store component extensions disabled until the next Vivaldi launch (best-effort); Reading List, Session, Window panels dropped | `--debloat` or individual flags |
+| Performance tuning (opt-in, 8.3+) | Memory Saver Balanced/Maximum Savings and Energy Saver | `Local State`; `--high-efficiency`, `--high-efficiency-aggressive`, `--battery-saver` |
 | Status bar | hidden | native preference |
 | Dashboard | disabled | native preference |
 | Proton VPN | extension disabled (files kept) | native preferences (`vivaldi.policy.vpn_enabled=false` + `disable_reasons`) |
@@ -58,12 +58,27 @@ Tier 1 is on by default and reversible. Opt out of individual preferences with
 `--keep-debloat`.
 
 Tier 2 is opt-in: `--debloat` disables the Picture-in-Picture and Theme Store
-extensions and drops the Reading List, Session, and Window panels. Use
+component extensions and drops the Reading List, Session, and Window panels. Use
 `--disable-pip`, `--disable-theme-store`, or `--drop-extra-panels` to pick just
-one part.
+one part. Both extensions are Chromium component extensions (`location: 5`), and
+Vivaldi clears user-disable reasons from component extensions on every launch,
+so those disables last until the next Vivaldi launch; `status` reports a
+re-enabled one as best-effort instead of failing.
 
 Vivaldi 8.3+ adds opt-in `--high-efficiency`, `--high-efficiency-aggressive`,
-and `--battery-saver` flags. Vivaldi 8.3 removed four preferences that 8.2
+and `--battery-saver` flags. They are written to the shared `Local State` file
+(Vivaldi's `chromium_local` preference group), where Vivaldi actually reads
+`performance_tuning.*`:
+
+- `--high-efficiency` → Memory Saver Balanced Savings (`state=2`, `aggressiveness=1`)
+- `--high-efficiency-aggressive` → Maximum Savings (`state=2`, `aggressiveness=2`)
+- `--battery-saver` → Energy Saver at 20% battery or lower (`battery_saver_mode.state=1`)
+
+For reference, the 8.3 UI maps Memory Saver Never to `state 0`, Minimum to
+`state 2 / aggressiveness 0`, Balanced to `2/1`, and Maximum to `2/2`; Energy
+Saver maps Never to `0`, At 20% to `1`, On Battery to `2`, and Always to `3`.
+
+Vivaldi 8.3 also removed four preferences that 8.2
 reads (`background_mode.enabled`, `browser.promotions_enabled`,
 `preloading.prefetch_with_service_worker_enabled`,
 `worker.service_worker_auto_preload_enabled`), so `vslim` writes them only on
@@ -98,8 +113,8 @@ reads (`background_mode.enabled`, `browser.promotions_enabled`,
   on Linux and mirrors the Linux behavior. Run `.\vslim.cmd --self-test` under
   Windows PowerShell 5.1 on the target machine before relying on it there.
 - **8.3+ performance flags:** they write the integer enum values from
-  Vivaldi's own preference definitions; check the effect in Vivaldi after
-  enabling them.
+  Vivaldi's own preference definitions and bundled UI code to `Local State`;
+  check the effect in Vivaldi after enabling them.
 
 ## Install
 
@@ -173,11 +188,11 @@ vslim.sh  doctor  [--profile NAME] [--json]
 | `--keep-translate` | keep Translate enabled and its panel |
 | `--keep-background` / `--keep-promotions` / `--keep-prefetch` / `--keep-sw-preload` | keep the matching Vivaldi 8.2 pref |
 | `--keep-suggestions` | keep search suggestions |
-| `--debloat` | Tier 2 bundle: PiP/Theme Store disabled, extra panels dropped |
-| `--disable-pip` / `--disable-theme-store` | disable the Picture-in-Picture / Theme Store extension |
+| `--debloat` | Tier 2 bundle: PiP/Theme Store disabled until next launch (best-effort), extra panels dropped |
+| `--disable-pip` / `--disable-theme-store` | disable the Picture-in-Picture / Theme Store component extension until the next Vivaldi launch (best-effort) |
 | `--drop-extra-panels` | drop Reading List, Session, and Window panels |
-| `--high-efficiency` / `--high-efficiency-aggressive` | enable Memory Saver, optionally aggressive (Vivaldi 8.3+) |
-| `--battery-saver` | enable battery saver mode (Vivaldi 8.3+) |
+| `--high-efficiency` / `--high-efficiency-aggressive` | enable Memory Saver Balanced / Maximum Savings in `Local State` (Vivaldi 8.3+) |
+| `--battery-saver` | enable Energy Saver at 20% battery or lower in `Local State` (Vivaldi 8.3+) |
 | `--main-only` | `revert` only `main.html`, leave preferences applied |
 | `--purge` | `revert` then delete CSS, legacy `rex-mods`, and state/backups |
 | `--json` | `status`/`doctor`: machine-readable output |
@@ -195,11 +210,16 @@ error or cannot check.
 profile has its own state file (`state.json` for Default, `state.<name>.json`
 for others) and its own `Preferences` backup. The state file records the
 `debloat_options` from the last `apply` so `status` verifies what was requested.
+A recorded `--disable-pip` / `--disable-theme-store` request whose component
+extension Vivaldi has re-enabled on launch is reported as best-effort rather
+than drift.
 
-`Local State` is shared by every Vivaldi profile. Its backup is recorded once in
-`shared.json`. If you revert one profile while another is still slimmed, `vslim`
-leaves `Local State` applied so it does not silently re-enable telemetry for the
-other profile. The last profile to be reverted restores it.
+`Local State` is shared by every Vivaldi profile and holds telemetry plus any
+opted-in 8.3 performance tuning; its backup covers the whole file. It is
+recorded once in `shared.json`. If you revert one profile while another is
+still slimmed, `vslim` leaves `Local State` applied so it does not silently
+re-enable telemetry for the other profile. The last profile to be reverted
+restores it.
 
 ## State and backups
 
@@ -257,7 +277,7 @@ repair is a deliberate, manual step. See [UPDATES.md](UPDATES.md).
 ## Revert / uninstall
 
 ```sh
-./vslim.sh revert            # restore main.html, Preferences, Local State
+./vslim.sh revert            # restore main.html, Preferences, Local State (incl. tuning)
 ./vslim.sh revert --purge    # also remove CSS, legacy mods, and state
 ```
 

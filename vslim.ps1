@@ -57,7 +57,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $script:Tool = "vslim"
-$script:ToolVersion = "1.0.5"
+$script:ToolVersion = "1.0.6"
 $script:Schema = 1
 $script:Marker = "VSLIM-MARKER"
 $script:MarkerLine = "<!-- VSLIM-MARKER -->"
@@ -105,6 +105,16 @@ $script:ExtraPanels = @("PanelReadingList", "PanelSession", "PanelWindow")
 
 $script:StatusBarHidden = "overlay"
 $script:CssExperiment = "vivaldi-css-mods@1"
+# Vivaldi 8.3 performance_tuning.* lives in Local State (prefs_definitions
+# "chromium_local" group), not Preferences. Values from the bundled bundle.js:
+#   Memory Saver: Never=state 0; Minimum=state 2/aggressiveness 0;
+#                 Balanced=state 2/aggressiveness 1; Maximum=state 2/aggressiveness 2.
+#   Energy Saver: Never=0; 20% battery=1; on battery=2; Always Save Energy=3.
+$script:MemorySaverStateOn = 2
+$script:MemorySaverMinimum = 0
+$script:MemorySaverBalanced = 1
+$script:MemorySaverMaximum = 2
+$script:BatterySaverState = 1
 
 function Fail([string]$Message) {
     throw [System.Exception]::new($Message)
@@ -976,8 +986,12 @@ function Preflight($Ctx) {
     }
 
     $local = Read-Json $Ctx.LocalStatePath
-    foreach ($key in @("user_experience_metrics", "url_keyed_anonymized_data_collection", "vivaldi", "browser")) {
+    foreach ($key in @("user_experience_metrics", "url_keyed_anonymized_data_collection", "vivaldi", "browser", "performance_tuning")) {
         Assert-ObjectIfPresent $local $key ('"' + $key + '" in Local State')
+    }
+    $tuning = Get-ObjectOrEmpty $local "performance_tuning"
+    foreach ($key in @("high_efficiency_mode", "battery_saver_mode")) {
+        Assert-ObjectIfPresent $tuning $key ('"performance_tuning.' + $key + '" in Local State')
     }
     $labs = Get-Value (Get-ObjectOrEmpty $local "browser") "enabled_labs_experiments"
     if ($null -ne $labs -and $labs -isnot [System.Array]) {
@@ -1050,7 +1064,6 @@ function Invoke-ApplyPrefs($Ctx) {
     $debloat = -not $keepDebloat
     $dropExtraPanels = [bool]$Ctx.DropExtraPanels -or [bool]$Ctx.Debloat
     $legacy = Test-LegacyDebloatSupported $Ctx.Version
-    $perf = Test-PerfDebloatSupported $Ctx.Version
 
     # Tier 1 debloat prefs. Each is written unless the user opted to keep it.
     if ($debloat -and -not [bool]$Ctx.KeepMail) {
@@ -1120,37 +1133,6 @@ function Invoke-ApplyPrefs($Ctx) {
         if ((Get-Value $worker "service_worker_auto_preload_enabled") -ne $false) {
             Set-Value $worker "service_worker_auto_preload_enabled" $false
             [void]$changed.Add("service worker preload")
-        }
-    }
-
-    # Opt-in Vivaldi 8.3+ performance tuning (Chromium integer enums).
-    $highEfficiency = [bool]$Ctx.HighEfficiency -or [bool]$Ctx.HighEfficiencyAggressive
-    if ($highEfficiency -and -not $perf) {
-        [Console]::Error.WriteLine(
-            "warning: --high-efficiency is only supported on Vivaldi 8.3+; ignored"
-        )
-    } elseif ($highEfficiency) {
-        $tuning = Ensure-Object $prefs "performance_tuning"
-        $mode = Ensure-Object $tuning "high_efficiency_mode"
-        if ((Get-Value $mode "state") -ne 1) {
-            Set-Value $mode "state" 1
-            [void]$changed.Add("high efficiency mode")
-        }
-        if ([bool]$Ctx.HighEfficiencyAggressive -and (Get-Value $mode "aggressiveness") -ne 1) {
-            Set-Value $mode "aggressiveness" 1
-            [void]$changed.Add("high efficiency aggressive")
-        }
-    }
-    if ([bool]$Ctx.BatterySaver -and -not $perf) {
-        [Console]::Error.WriteLine(
-            "warning: --battery-saver is only supported on Vivaldi 8.3+; ignored"
-        )
-    } elseif ([bool]$Ctx.BatterySaver) {
-        $tuning = Ensure-Object $prefs "performance_tuning"
-        $saver = Ensure-Object $tuning "battery_saver_mode"
-        if ((Get-Value $saver "state") -ne 1) {
-            Set-Value $saver "state" 1
-            [void]$changed.Add("battery saver mode")
         }
     }
 
@@ -1294,6 +1276,7 @@ function Invoke-ApplyPrefs($Ctx) {
         $vpnDisabled = Test-VpnDisabledByPrefs $prefs
     }
 
+    $highEfficiency = [bool]$Ctx.HighEfficiency -or [bool]$Ctx.HighEfficiencyAggressive
     $debloatOptions = [ordered]@{
         keep_debloat = [bool]$Ctx.KeepDebloat
         keep_mail = [bool]$Ctx.KeepMail
@@ -1390,6 +1373,44 @@ function Invoke-ApplyLocalState($Ctx) {
         [void]$changed.Add("css experiment")
     }
 
+    # Opt-in Vivaldi 8.3+ performance tuning (Local State, Chromium integer
+    # enums). Older Preferences copies from vslim 1.0.5 are intentionally left
+    # untouched: Vivaldi ignores them.
+    $perf = Test-PerfDebloatSupported $Ctx.Version
+    $heEnabled = [bool]$Ctx.HighEfficiency -or [bool]$Ctx.HighEfficiencyAggressive
+    if ($heEnabled -and -not $perf) {
+        [Console]::Error.WriteLine(
+            "warning: --high-efficiency is only supported on Vivaldi 8.3+; ignored"
+        )
+    } elseif ($heEnabled) {
+        $tuning = Ensure-Object $state "performance_tuning"
+        $mode = Ensure-Object $tuning "high_efficiency_mode"
+        if ((Get-Value $mode "state") -ne $script:MemorySaverStateOn) {
+            Set-Value $mode "state" $script:MemorySaverStateOn
+            [void]$changed.Add("high efficiency mode")
+        }
+        $targetAggr = $script:MemorySaverBalanced
+        if ([bool]$Ctx.HighEfficiencyAggressive) {
+            $targetAggr = $script:MemorySaverMaximum
+        }
+        if ((Get-Value $mode "aggressiveness") -ne $targetAggr) {
+            Set-Value $mode "aggressiveness" $targetAggr
+            [void]$changed.Add("high efficiency aggressiveness")
+        }
+    }
+    if ([bool]$Ctx.BatterySaver -and -not $perf) {
+        [Console]::Error.WriteLine(
+            "warning: --battery-saver is only supported on Vivaldi 8.3+; ignored"
+        )
+    } elseif ([bool]$Ctx.BatterySaver) {
+        $tuning = Ensure-Object $state "performance_tuning"
+        $saver = Ensure-Object $tuning "battery_saver_mode"
+        if ((Get-Value $saver "state") -ne $script:BatterySaverState) {
+            Set-Value $saver "state" $script:BatterySaverState
+            [void]$changed.Add("battery saver mode")
+        }
+    }
+
     $stats = Get-ObjectOrEmpty $v "stats"
     $statsInfo = [ordered]@{
         present = ($null -ne $stats)
@@ -1421,6 +1442,22 @@ function Invoke-ApplyLocalState($Ctx) {
         $checkLabs = Get-Value (Get-ObjectOrEmpty $check "browser") "enabled_labs_experiments"
         if (-not (@($checkLabs) -contains $script:CssExperiment)) {
             Fail "post-write verification failed: CSS labs experiment not enabled"
+        }
+        $checkTuning = Get-ObjectOrEmpty $check "performance_tuning"
+        if ($heEnabled -and $perf) {
+            $checkMode = Get-ObjectOrEmpty $checkTuning "high_efficiency_mode"
+            if ((Get-Value $checkMode "state") -ne $script:MemorySaverStateOn) {
+                Fail "post-write verification failed: high efficiency state not set"
+            }
+            if ((Get-Value $checkMode "aggressiveness") -ne $targetAggr) {
+                Fail "post-write verification failed: high efficiency aggressiveness not set"
+            }
+        }
+        if ([bool]$Ctx.BatterySaver -and $perf) {
+            $checkSaver = Get-ObjectOrEmpty $checkTuning "battery_saver_mode"
+            if ((Get-Value $checkSaver "state") -ne $script:BatterySaverState) {
+                Fail "post-write verification failed: battery saver state not set"
+            }
         }
     }
     return @{
@@ -1746,20 +1783,28 @@ function Get-Status($Ctx) {
             [void]$debloatDetail.Add("bg=n/a promos=n/a prefetch=n/a swpreload=n/a")
         }
 
-        # Opt-in 8.3+ performance tuning.
-        $tuning = Get-ObjectOrEmpty $prefs "performance_tuning"
+        # Opt-in 8.3+ performance tuning lives in Local State (the 1.0.5
+        # Preferences copy is ignored by Vivaldi).
+        $localForTuning = Read-Json $Ctx.LocalStatePath
+        $tuning = Get-ObjectOrEmpty $localForTuning "performance_tuning"
         $heMode = Get-ObjectOrEmpty $tuning "high_efficiency_mode"
         $heState = Get-Value $heMode "state"
         $heAggr = Get-Value $heMode "aggressiveness"
         $bsState = Get-Value (Get-ObjectOrEmpty $tuning "battery_saver_mode") "state"
-        $optHighEff = ($hasOpts -and $opts.ContainsKey("high_efficiency") -and $opts["high_efficiency"])
         $optHighEffAggr = ($hasOpts -and $opts.ContainsKey("high_efficiency_aggressive") -and $opts["high_efficiency_aggressive"])
+        $optHighEff = (
+            ($hasOpts -and $opts.ContainsKey("high_efficiency") -and $opts["high_efficiency"]) -or
+            $optHighEffAggr
+        )
         $optBatterySaver = ($hasOpts -and $opts.ContainsKey("battery_saver") -and $opts["battery_saver"])
         if ($optHighEff -and $perf) {
-            if ($heState -ne 1) { $debloatOk = $false }
-            if ($optHighEffAggr -and $heAggr -ne 1) { $debloatOk = $false }
+            $expectedAggr = $script:MemorySaverBalanced
+            if ($optHighEffAggr) { $expectedAggr = $script:MemorySaverMaximum }
+            if ($heState -ne $script:MemorySaverStateOn -or $heAggr -ne $expectedAggr) {
+                $debloatOk = $false
+            }
         }
-        if ($optBatterySaver -and $perf -and $bsState -ne 1) { $debloatOk = $false }
+        if ($optBatterySaver -and $perf -and $bsState -ne $script:BatterySaverState) { $debloatOk = $false }
         if ($optHighEff) { [void]$debloatDetail.Add("higheff=" + $heState + "/" + $heAggr) }
         if ($optBatterySaver) { [void]$debloatDetail.Add("batterysaver=" + $bsState) }
 
@@ -1771,13 +1816,40 @@ function Get-Status($Ctx) {
         $tsDisabled = $false
         if ($null -ne $tsEntry -and $tsEntry -is [pscustomobject]) { $tsDisabled = Test-VpnDisabled $tsEntry }
         if ($hasOpts -and $opts.ContainsKey("disable_pip") -and $opts["disable_pip"]) {
-            if (-not ($null -eq $pipEntry -or $pipDisabled)) { $debloatOk = $false }
+            $optDisablePip = $true
+        } else {
+            $optDisablePip = $false
         }
         if ($hasOpts -and $opts.ContainsKey("disable_theme_store") -and $opts["disable_theme_store"]) {
-            if (-not ($null -eq $tsEntry -or $tsDisabled)) { $debloatOk = $false }
+            $optDisableThemeStore = $true
+        } else {
+            $optDisableThemeStore = $false
         }
-        [void]$debloatDetail.Add(("pip=" + ($(if ($pipDisabled) { "disabled" } elseif ($null -ne $pipEntry) { "present" } else { "absent" }))))
-        [void]$debloatDetail.Add(("themestore=" + ($(if ($tsDisabled) { "disabled" } elseif ($null -ne $tsEntry) { "present" } else { "absent" }))))
+        # PiP and Theme Store are Chromium component extensions. Vivaldi clears
+        # user-disable reasons from component extensions on each launch, so a
+        # recorded --disable-pip / --disable-theme-store request is best-effort
+        # and must not fail status when the extension is enabled again.
+        $componentBestEffort = "best-effort (component; Vivaldi re-enables on launch)"
+        if ($null -eq $pipEntry) {
+            $pipState = "absent"
+        } elseif ($pipDisabled) {
+            $pipState = "disabled"
+        } elseif ($optDisablePip) {
+            $pipState = $componentBestEffort
+        } else {
+            $pipState = "present"
+        }
+        if ($null -eq $tsEntry) {
+            $tsState = "absent"
+        } elseif ($tsDisabled) {
+            $tsState = "disabled"
+        } elseif ($optDisableThemeStore) {
+            $tsState = $componentBestEffort
+        } else {
+            $tsState = "present"
+        }
+        [void]$debloatDetail.Add("pip=" + $pipState)
+        [void]$debloatDetail.Add("themestore=" + $tsState)
 
         $result["prefs"] = [ordered]@{
             toolbar = $toolbar
@@ -2114,6 +2186,8 @@ function Invoke-SelfTest {
         Assert-SelfTest (Test-Path -LiteralPath (Join-Path $ctx.CssDir "hide-decoration.css") -PathType Leaf) "css copied"
         $status = Get-Status $ctx
         Assert-SelfTest ([bool]$status["ok"]) "status healthy"
+        $debloatCheck = @($status["checks"] | Where-Object { $_.name -eq "debloat" })[0]
+        Assert-SelfTest ($debloatCheck.detail.Contains("pip=present")) "status reports untouched PiP as present"
         $prefsApplied = Read-Json $ctx.PrefsPath
         $vApplied = Get-ObjectOrEmpty $prefsApplied "vivaldi"
         Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $vApplied "features") "mail") -eq $false) "debloat mail"
@@ -2211,13 +2285,15 @@ function Invoke-SelfTest {
         $null = Invoke-Apply $ctx
         $prefs83 = Read-Json $ctx.PrefsPath
         $v83 = Get-ObjectOrEmpty $prefs83 "vivaldi"
-        $tuning83 = Get-ObjectOrEmpty $prefs83 "performance_tuning"
+        $local83 = Read-Json $ctx.LocalStatePath
+        $tuning83 = Get-ObjectOrEmpty $local83 "performance_tuning"
         Assert-SelfTest ($null -eq (Get-ObjectOrEmpty $prefs83 "background_mode")) "8.3 skips legacy background pref"
         Assert-SelfTest ($null -eq (Get-ObjectOrEmpty $prefs83 "browser")) "8.3 skips legacy promotions pref"
         Assert-SelfTest ($null -eq (Get-ObjectOrEmpty $prefs83 "preloading")) "8.3 skips legacy prefetch pref"
         Assert-SelfTest ($null -eq (Get-ObjectOrEmpty $prefs83 "worker")) "8.3 skips legacy service worker pref"
-        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $tuning83 "high_efficiency_mode") "state") -eq 1) "8.3 high efficiency state"
-        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $tuning83 "high_efficiency_mode") "aggressiveness") -eq 1) "8.3 high efficiency aggressive"
+        Assert-SelfTest ($null -eq (Get-ObjectOrEmpty $prefs83 "performance_tuning")) "8.3 tuning not written to Preferences"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $tuning83 "high_efficiency_mode") "state") -eq 2) "8.3 high efficiency state"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $tuning83 "high_efficiency_mode") "aggressiveness") -eq 2) "8.3 high efficiency aggressive"
         Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $tuning83 "battery_saver_mode") "state") -eq 1) "8.3 battery saver state"
         Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $v83 "features") "mail") -eq $false) "8.3 mail debloat"
         $ext83 = Get-ObjectOrEmpty (Get-ObjectOrEmpty $prefs83 "extensions") "settings"
@@ -2225,7 +2301,53 @@ function Invoke-SelfTest {
         Assert-SelfTest (Test-VpnDisabled (Get-ObjectOrEmpty $ext83 $script:ThemeStoreExtensionId)) "8.3 Theme Store disabled"
         $status83 = Get-Status $ctx
         Assert-SelfTest ([bool]$status83["ok"]) "8.3 status healthy"
-        Assert-SelfTest (([int]$status83["prefs"]["debloat"]["high_efficiency"]) -eq 1) "8.3 status reports high efficiency"
+        Assert-SelfTest (([int]$status83["prefs"]["debloat"]["high_efficiency"]) -eq 2) "8.3 status reports high efficiency"
+        Assert-SelfTest (([int]$status83["prefs"]["debloat"]["high_efficiency_aggressiveness"]) -eq 2) "8.3 status reports high efficiency aggressiveness"
+        $debloatCheck83 = @($status83["checks"] | Where-Object { $_.name -eq "debloat" })[0]
+        Assert-SelfTest ($debloatCheck83.detail.Contains("pip=disabled")) "8.3 status reports PiP disabled"
+        Assert-SelfTest ($debloatCheck83.detail.Contains("themestore=disabled")) "8.3 status reports Theme Store disabled"
+
+        # Vivaldi clears user-disable reasons for component extensions on each
+        # launch; status must report best-effort instead of failing.
+        $pip83 = Get-ObjectOrEmpty $ext83 $script:PipExtensionId
+        $ts83 = Get-ObjectOrEmpty $ext83 $script:ThemeStoreExtensionId
+        $pip83.PSObject.Properties.Remove("disable_reasons")
+        $ts83.PSObject.Properties.Remove("disable_reasons")
+        Write-Json $ctx.PrefsPath $prefs83
+        $status83Best = Get-Status $ctx
+        Assert-SelfTest ([bool]$status83Best["ok"]) "status passes when component extensions are re-enabled"
+        Assert-SelfTest (-not [bool]$status83Best["prefs"]["debloat"]["pip_disabled"]) "status reports PiP enabled again"
+        Assert-SelfTest (-not [bool]$status83Best["prefs"]["debloat"]["theme_store_disabled"]) "status reports Theme Store enabled again"
+        $debloatBest = @($status83Best["checks"] | Where-Object { $_.name -eq "debloat" })[0]
+        Assert-SelfTest ($debloatBest.detail.Contains("pip=best-effort (component; Vivaldi re-enables on launch)")) "PiP status is best-effort"
+        Assert-SelfTest ($debloatBest.detail.Contains("themestore=best-effort (component; Vivaldi re-enables on launch)")) "Theme Store status is best-effort"
+
+        # Status must read Local State, not a stale 1.0.5 Preferences copy.
+        $staleTuning = New-Object psobject
+        $staleMode = New-Object psobject
+        Set-Value $staleMode "state" 1
+        Set-Value $staleTuning "high_efficiency_mode" $staleMode
+        Set-Value $prefs83 "performance_tuning" $staleTuning
+        Write-Json $ctx.PrefsPath $prefs83
+        $localWithoutTuning = Read-Json $ctx.LocalStatePath
+        $localWithoutTuning.PSObject.Properties.Remove("performance_tuning")
+        Write-Json $ctx.LocalStatePath $localWithoutTuning
+        $statusStale = Get-Status $ctx
+        Assert-SelfTest (-not [bool]$statusStale["ok"]) "status fails when tuning is only in Preferences"
+        $null = Invoke-Apply $ctx
+        $statusRepaired = Get-Status $ctx
+        Assert-SelfTest ([bool]$statusRepaired["ok"]) "status healthy after Local State tuning repaired"
+        $prefsRepaired = Read-Json $ctx.PrefsPath
+        $staleAfter = Get-ObjectOrEmpty (Get-ObjectOrEmpty $prefsRepaired "performance_tuning") "high_efficiency_mode"
+        Assert-SelfTest ((Get-Value $staleAfter "state") -eq 1) "stale Preferences tuning is left untouched"
+
+        # Switching back to plain --high-efficiency resets Balanced aggressiveness.
+        $ctx.HighEfficiencyAggressive = $false
+        $null = Invoke-Apply $ctx
+        $localBalanced = Read-Json $ctx.LocalStatePath
+        $tuningBalanced = Get-ObjectOrEmpty $localBalanced "performance_tuning"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $tuningBalanced "high_efficiency_mode") "state") -eq 2) "balanced high efficiency state"
+        Assert-SelfTest ((Get-Value (Get-ObjectOrEmpty $tuningBalanced "high_efficiency_mode") "aggressiveness") -eq 1) "balanced high efficiency aggressiveness"
         $null = Invoke-Revert $ctx
         Assert-SelfTest ((Get-Sha256 $ctx.MainPath) -eq $mainHash) "8.3 main restored"
         Assert-SelfTest ((Get-Sha256 $ctx.PrefsPath) -eq $prefsHash) "8.3 prefs restored"
@@ -2290,13 +2412,18 @@ Options:
   --keep-suggestions  keep search suggestions
   --keep-prefetch     keep service-worker prefetch (Vivaldi 8.2)
   --keep-sw-preload   keep service-worker preload (Vivaldi 8.2)
-  --debloat           Tier 2: disable PiP, Theme Store, and drop extra panels
-  --disable-pip       disable the Picture-in-Picture extension
-  --disable-theme-store disable the Theme Store extension
+  --debloat           Tier 2: disable PiP and Theme Store (best-effort until
+                      the next Vivaldi launch), and drop extra panels
+  --disable-pip       disable the Picture-in-Picture component extension until
+                      the next Vivaldi launch (Vivaldi re-enables component
+                      extensions on launch)
+  --disable-theme-store disable the Theme Store component extension until the
+                      next Vivaldi launch (Vivaldi re-enables component
+                      extensions on launch)
   --drop-extra-panels drop Reading List, Session, and Window panels
-  --high-efficiency   enable Chromium Memory Saver (Vivaldi 8.3+)
-  --high-efficiency-aggressive also discard aggressively (Vivaldi 8.3+)
-  --battery-saver     enable battery saver mode (Vivaldi 8.3+)
+  --high-efficiency   enable Memory Saver Balanced Savings in Local State (8.3+)
+  --high-efficiency-aggressive enable Memory Saver Maximum Savings (implies --high-efficiency; 8.3+)
+  --battery-saver     enable Energy Saver at 20% battery or lower in Local State (8.3+)
   --main-only         revert only: restore main.html, leave preferences
   --purge             revert only: remove CSS, legacy rex-mods, and state
   --json              status/doctor: machine-readable output
